@@ -1124,9 +1124,25 @@ public partial class App : Application
     public void ShowClipboardHistoryWindow()
     {
         IntPtr fg = GetForegroundWindow();
-        GetWindowThreadProcessId(fg, out uint pid);
-        uint currentPid = (uint)Process.GetCurrentProcess().Id;
-        IntPtr target = (pid != currentPid && fg != IntPtr.Zero) ? fg : LastExternalForegroundHwnd;
+        IntPtr target = LastExternalForegroundHwnd;
+        if (fg != IntPtr.Zero)
+        {
+            GetWindowThreadProcessId(fg, out uint pid);
+            uint currentPid = (uint)Environment.ProcessId;
+            if (pid != currentPid)
+            {
+                var sb = new StringBuilder(64);
+                GetClassName(fg, sb, sb.Capacity);
+                string cls = sb.ToString();
+                if (!cls.Equals("Shell_TrayWnd", StringComparison.OrdinalIgnoreCase) &&
+                    !cls.Equals("NotifyIconOverflowWindow", StringComparison.OrdinalIgnoreCase) &&
+                    !cls.Equals("Progman", StringComparison.OrdinalIgnoreCase) &&
+                    !cls.Equals("WorkerW", StringComparison.OrdinalIgnoreCase))
+                {
+                    target = fg;
+                }
+            }
+        }
 
         if (_clipboardHistoryWindow != null && _clipboardHistoryWindow.IsLoaded)
         {

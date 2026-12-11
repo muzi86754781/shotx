@@ -18,11 +18,23 @@ namespace ShotX.Windows.Views;
 
 public partial class ClipboardHistoryWindow : Window
 {
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+
     [DllImport("user32.dll")]
-    private static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+    private static extern uint MapVirtualKey(uint uCode, uint uMapType);
 
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool BringWindowToTop(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsIconic(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
@@ -36,14 +48,64 @@ public partial class ClipboardHistoryWindow : Window
     [DllImport("user32.dll")]
     private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
 
-    [DllImport("user32.dll")]
-    private static extern IntPtr SetFocus(IntPtr hWnd);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct INPUT
+    {
+        public uint type;
+        public InputUnion U;
+    }
 
-    private const byte VK_SHIFT = 0x10;
-    private const byte VK_CONTROL = 0x11;
-    private const byte VK_MENU = 0x12; // Alt
-    private const byte VK_V = 0x56;
+    [StructLayout(LayoutKind.Explicit)]
+    private struct InputUnion
+    {
+        [FieldOffset(0)] public MOUSEINPUT mi;
+        [FieldOffset(0)] public KEYBDINPUT ki;
+        [FieldOffset(0)] public HARDWAREINPUT hi;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MOUSEINPUT
+    {
+        public int dx;
+        public int dy;
+        public uint mouseData;
+        public uint dwFlags;
+        public uint time;
+        public UIntPtr dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct KEYBDINPUT
+    {
+        public ushort wVk;
+        public ushort wScan;
+        public uint dwFlags;
+        public uint time;
+        public UIntPtr dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct HARDWAREINPUT
+    {
+        public uint uMsg;
+        public ushort wParamL;
+        public ushort wParamH;
+    }
+
+    private const int SW_RESTORE = 9;
+    private const uint INPUT_KEYBOARD = 1;
+    private const ushort VK_LSHIFT = 0xA0;
+    private const ushort VK_RSHIFT = 0xA1;
+    private const ushort VK_LCONTROL = 0xA2;
+    private const ushort VK_RCONTROL = 0xA3;
+    private const ushort VK_LMENU = 0xA4;
+    private const ushort VK_RMENU = 0xA5;
+    private const ushort VK_LWIN = 0x5B;
+    private const ushort VK_RWIN = 0x5C;
+    private const ushort VK_V = 0x56;
+    private const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
     private const uint KEYEVENTF_KEYUP = 0x0002;
+    private bool _isPasting = false;
 
     public class ClipboardItemViewModel
     {
@@ -115,6 +177,11 @@ public partial class ClipboardHistoryWindow : Window
         if (e.Key == Key.Escape)
         {
             Close();
+        }
+        else if (e.Key == Key.Enter && LstHistory.SelectedItem is ClipboardItemViewModel model)
+        {
+            e.Handled = true;
+            _ = PasteItemToTargetAsync(model);
         }
     }
 
@@ -198,7 +265,137 @@ public partial class ClipboardHistoryWindow : Window
         return null;
     }
 
-    private async void LstHistory_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+    private static INPUT MakeKeyInput(ushort vk, bool keyUp, bool extended = false)
+    {
+        uint flags = (keyUp ? KEYEVENTF_KEYUP : 0u) | (extended ? KEYEVENTF_EXTENDEDKEY : 0u);
+        ushort scan = (ushort)MapVirtualKey(vk, 0);
+        return new INPUT
+        {
+            type = INPUT_KEYBOARD,
+            U = new InputUnion
+            {
+                ki = new KEYBDINPUT
+                {
+                    wVk = vk,
+                    wScan = scan,
+                    dwFlags = flags,
+                    time = 0,
+                    dwExtraInfo = UIntPtr.Zero
+                }
+            }
+        };
+    }
+
+    private static void SendCtrlV()
+    {
+        var releaseMods = new[]
+        {
+            MakeKeyInput(VK_LMENU, true),
+            MakeKeyInput(VK_RMENU, true, extended: true),
+            MakeKeyInput(VK_LSHIFT, true),
+            MakeKeyInput(VK_RSHIFT, true),
+            MakeKeyInput(VK_LWIN, true, extended: true),
+            MakeKeyInput(VK_RWIN, true, extended: true),
+            MakeKeyInput(VK_LCONTROL, true),
+            MakeKeyInput(VK_RCONTROL, true, extended: true)
+        };
+        SendInput((uint)releaseMods.Length, releaseMods, Marshal.SizeOf<INPUT>());
+
+        var paste = new[]
+        {
+            MakeKeyInput(VK_LCONTROL, false),
+            MakeKeyInput(VK_V, false),
+            MakeKeyInput(VK_V, true),
+            MakeKeyInput(VK_LCONTROL, true)
+        };
+        SendInput((uint)paste.Length, paste, Marshal.SizeOf<INPUT>());
+    }
+
+    private async Task PasteItemToTargetAsync(ClipboardItemViewModel model)
+    {
+        if (_isPasting) return;
+        _isPasting = true;
+
+        try
+        {
+            // 1. 写入系统剪贴板（带重试机制，防止剪贴板被临时占用）
+            for (int retry = 0; retry < 6; retry++)
+            {
+                try
+                {
+                    Clipboard.SetDataObject(model.FullText, true);
+                    break;
+                }
+                catch
+                {
+                    await Task.Delay(25);
+                }
+            }
+
+            IntPtr targetHwnd = _targetExternalHwnd != IntPtr.Zero
+                ? _targetExternalHwnd
+                : App.LastExternalForegroundHwnd;
+
+            // 2. 在本窗口仍拥有前台权限时先将目标窗口置前（注意：绝不调用 SetFocus(targetHwnd)，
+            //    否则会把输入焦点从目标窗口内部子控件/编辑器光标处抢走导致无法粘贴！）
+            if (targetHwnd != IntPtr.Zero)
+            {
+                if (IsIconic(targetHwnd))
+                {
+                    ShowWindow(targetHwnd, SW_RESTORE);
+                }
+
+                uint currentThreadId = GetCurrentThreadId();
+                uint targetThreadId = GetWindowThreadProcessId(targetHwnd, out _);
+                bool attached = false;
+                try
+                {
+                    if (targetThreadId != 0 && targetThreadId != currentThreadId)
+                    {
+                        attached = AttachThreadInput(currentThreadId, targetThreadId, true);
+                    }
+                    BringWindowToTop(targetHwnd);
+                    SetForegroundWindow(targetHwnd);
+                }
+                finally
+                {
+                    if (attached)
+                    {
+                        AttachThreadInput(currentThreadId, targetThreadId, false);
+                    }
+                }
+            }
+
+            // 3. 隐藏剪贴板历史窗口，让系统彻底把输入焦点还给目标窗口内的原光标位置
+            Hide();
+
+            // 4. 轮询等待目标窗口真正成为前台窗口，并再次兜底 SetForegroundWindow
+            if (targetHwnd != IntPtr.Zero)
+            {
+                int waited = 0;
+                while (GetForegroundWindow() != targetHwnd && waited < 300)
+                {
+                    SetForegroundWindow(targetHwnd);
+                    await Task.Delay(25);
+                    waited += 25;
+                }
+            }
+
+            // 等待目标应用恢复内部光标焦点后再发送带硬件扫描码的 Ctrl+V
+            await Task.Delay(70);
+            SendCtrlV();
+        }
+        catch
+        {
+            try { Clipboard.SetText(model.FullText); } catch { }
+        }
+        finally
+        {
+            _isPasting = false;
+        }
+    }
+
+    private void LstHistory_MouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
         // 如果双击在右侧复制/删除按钮上，不触发双击粘贴
         if (e.OriginalSource is DependencyObject dep && FindVisualParent<Button>(dep) != null)
@@ -208,59 +405,8 @@ public partial class ClipboardHistoryWindow : Window
 
         if (LstHistory.SelectedItem is ClipboardItemViewModel model)
         {
-            try
-            {
-                // 1. 设置剪贴板内容（带重试机制，防止被系统安全软件临时占用）
-                for (int retry = 0; retry < 5; retry++)
-                {
-                    try
-                    {
-                        Clipboard.SetDataObject(model.FullText, true);
-                        break;
-                    }
-                    catch
-                    {
-                        await Task.Delay(25);
-                    }
-                }
-
-                IntPtr targetHwnd = _targetExternalHwnd != IntPtr.Zero
-                    ? _targetExternalHwnd
-                    : App.LastExternalForegroundHwnd;
-
-                // 2. 隐藏剪贴板窗口，使外部目标窗口（如记事本、VS Code、浏览器）恢复原本输入焦点 (解决需求 4)
-                Hide();
-
-                // 3. 强力激活目标窗口与输入线程
-                if (targetHwnd != IntPtr.Zero)
-                {
-                    uint currentThreadId = GetCurrentThreadId();
-                    uint targetThreadId = GetWindowThreadProcessId(targetHwnd, out _);
-
-                    AttachThreadInput(currentThreadId, targetThreadId, true);
-                    SetForegroundWindow(targetHwnd);
-                    SetFocus(targetHwnd);
-                    AttachThreadInput(currentThreadId, targetThreadId, false);
-
-                    await Task.Delay(100);
-                }
-
-                // 4. 彻底释放修饰键 (Alt / Shift / Ctrl) 防止快捷键状态冲突
-                keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
-                keybd_event(VK_SHIFT, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
-                keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
-                await Task.Delay(25);
-
-                // 5. 模拟 Ctrl+V 快速粘贴到光标所在窗口
-                keybd_event(VK_CONTROL, 0, 0, UIntPtr.Zero);
-                keybd_event(VK_V, 0, 0, UIntPtr.Zero);
-                keybd_event(VK_V, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
-                keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
-            }
-            catch
-            {
-                try { Clipboard.SetText(model.FullText); } catch { }
-            }
+            e.Handled = true;
+            _ = PasteItemToTargetAsync(model);
         }
     }
 
