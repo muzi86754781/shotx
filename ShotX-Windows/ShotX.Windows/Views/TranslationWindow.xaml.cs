@@ -43,23 +43,37 @@ public partial class TranslationWindow : Window
                 TriggerTranslation();
             }
         };
+        Activated += (_, _) => UpdateActiveEngineBadge();
     }
 
     private void UpdateActiveEngineBadge()
     {
         string engine = PreferencesStore.ActiveTranslationEngine ?? "BuiltIn";
-        string displayName = engine switch
+        string badgeName = engine switch
         {
+            "BuiltIn" => "谷歌翻译 (免费)",
             "Baidu" => "百度翻译",
-            "BuiltIn" => "内置免密",
-            "Google" => "谷歌翻译",
+            "Google" => "谷歌翻译 (API)",
             "DeepL" => "DeepL",
             "OpenAI" => "OpenAI",
             _ => engine
         };
+        string detailLabel = engine switch
+        {
+            "BuiltIn" => "谷歌翻译 (免密钥 · 默认推荐)",
+            "Baidu" => "百度翻译 (官方 API)",
+            "Google" => "谷歌翻译 (官方 API)",
+            "DeepL" => "DeepL 翻译 (官方 API)",
+            "OpenAI" => "OpenAI 翻译 (AI 引擎)",
+            _ => engine
+        };
         if (TxtActiveEngineBadge != null)
         {
-            TxtActiveEngineBadge.Text = displayName;
+            TxtActiveEngineBadge.Text = badgeName;
+        }
+        if (TxtResultEngineLabel != null)
+        {
+            TxtResultEngineLabel.Text = detailLabel;
         }
     }
 
@@ -290,6 +304,8 @@ public partial class TranslationWindow : Window
         {
             return;
         }
+
+        UpdateActiveEngineBadge();
 
         string text = TxtSource.Text.Trim();
         if (string.IsNullOrEmpty(text))
