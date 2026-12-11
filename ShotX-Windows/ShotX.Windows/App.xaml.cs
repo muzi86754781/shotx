@@ -31,8 +31,14 @@ public partial class App : Application
 
     public static IntPtr LastExternalForegroundHwnd { get; private set; } = IntPtr.Zero;
 
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+
     [DllImport("user32.dll")]
-    private static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+    private static extern short GetAsyncKeyState(int vKey);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetClipboardSequenceNumber();
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
@@ -46,11 +52,65 @@ public partial class App : Application
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
 
-    private const byte VK_SHIFT = 0x10;
-    private const byte VK_CONTROL = 0x11;
-    private const byte VK_MENU = 0x12; // Alt
-    private const byte VK_C = 0x43;
+    [StructLayout(LayoutKind.Sequential)]
+    private struct INPUT
+    {
+        public uint type;
+        public InputUnion U;
+    }
+
+    [StructLayout(LayoutKind.Explicit)]
+    private struct InputUnion
+    {
+        [FieldOffset(0)] public MOUSEINPUT mi;
+        [FieldOffset(0)] public KEYBDINPUT ki;
+        [FieldOffset(0)] public HARDWAREINPUT hi;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MOUSEINPUT
+    {
+        public int dx;
+        public int dy;
+        public uint mouseData;
+        public uint dwFlags;
+        public uint time;
+        public UIntPtr dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct KEYBDINPUT
+    {
+        public ushort wVk;
+        public ushort wScan;
+        public uint dwFlags;
+        public uint time;
+        public UIntPtr dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct HARDWAREINPUT
+    {
+        public uint uMsg;
+        public ushort wParamL;
+        public ushort wParamH;
+    }
+
+    private const uint INPUT_KEYBOARD = 1;
+    private const ushort VK_SHIFT = 0x10;
+    private const ushort VK_CONTROL = 0x11;
+    private const ushort VK_MENU = 0x12; // Alt
+    private const ushort VK_LSHIFT = 0xA0;
+    private const ushort VK_RSHIFT = 0xA1;
+    private const ushort VK_LCONTROL = 0xA2;
+    private const ushort VK_RCONTROL = 0xA3;
+    private const ushort VK_LMENU = 0xA4;
+    private const ushort VK_RMENU = 0xA5;
+    private const ushort VK_LWIN = 0x5B;
+    private const ushort VK_RWIN = 0x5C;
+    private const ushort VK_C = 0x43;
     private const uint KEYEVENTF_KEYUP = 0x0002;
+    private bool _isTranslatingSelection = false;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -526,64 +586,173 @@ public partial class App : Application
         audio.Show();
     }
 
-    /// <summary>
-    /// 划词翻译：自动恢复外部目标窗口焦点、释放修饰键并模拟 Ctrl+C 抓取选中文本放入翻译框 (解决需求 7)
-    /// </summary>
-    public async void TranslateSelection()
+    private static bool IsAnyModifierPressed()
     {
-        try
+        return (GetAsyncKeyState(VK_MENU) & 0x8000) != 0
+            || (GetAsyncKeyState(VK_LMENU) & 0x8000) != 0
+            || (GetAsyncKeyState(VK_RMENU) & 0x8000) != 0
+            || (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0
+            || (GetAsyncKeyState(VK_LSHIFT) & 0x8000) != 0
+            || (GetAsyncKeyState(VK_RSHIFT) & 0x8000) != 0
+            || (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0
+            || (GetAsyncKeyState(VK_LCONTROL) & 0x8000) != 0
+            || (GetAsyncKeyState(VK_RCONTROL) & 0x8000) != 0
+            || (GetAsyncKeyState(VK_LWIN) & 0x8000) != 0
+            || (GetAsyncKeyState(VK_RWIN) & 0x8000) != 0;
+    }
+
+    private static INPUT MakeKeyInput(ushort vk, bool keyUp)
+    {
+        return new INPUT
         {
-            IntPtr targetHwnd = LastExternalForegroundHwnd;
-            IntPtr currentFg = GetForegroundWindow();
-            GetWindowThreadProcessId(currentFg, out uint fgPid);
-            if (fgPid != (uint)Environment.ProcessId && currentFg != IntPtr.Zero)
+            type = INPUT_KEYBOARD,
+            U = new InputUnion
             {
-                var sb = new StringBuilder(64);
-                GetClassName(currentFg, sb, sb.Capacity);
-                string cls = sb.ToString();
-                if (!cls.Equals("Shell_TrayWnd", StringComparison.OrdinalIgnoreCase) &&
-                    !cls.Equals("NotifyIconOverflowWindow", StringComparison.OrdinalIgnoreCase))
+                ki = new KEYBDINPUT
                 {
-                    targetHwnd = currentFg;
+                    wVk = vk,
+                    wScan = 0,
+                    dwFlags = keyUp ? KEYEVENTF_KEYUP : 0,
+                    time = 0,
+                    dwExtraInfo = UIntPtr.Zero
                 }
             }
+        };
+    }
 
-            // 1. 若从托盘菜单点击，先将焦点还给刚才选中文字的外部窗口
-            if (targetHwnd != IntPtr.Zero)
-            {
-                SetForegroundWindow(targetHwnd);
-            }
+    private static void ReleaseAllModifierKeys()
+    {
+        var inputs = new[]
+        {
+            MakeKeyInput(VK_LMENU, true),
+            MakeKeyInput(VK_RMENU, true),
+            MakeKeyInput(VK_LSHIFT, true),
+            MakeKeyInput(VK_RSHIFT, true),
+            MakeKeyInput(VK_LWIN, true),
+            MakeKeyInput(VK_RWIN, true),
+            MakeKeyInput(VK_LCONTROL, true),
+            MakeKeyInput(VK_RCONTROL, true)
+        };
+        SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
+    }
 
-            await Task.Delay(140);
+    private static void SendCtrlC()
+    {
+        var inputs = new[]
+        {
+            MakeKeyInput(VK_LCONTROL, false),
+            MakeKeyInput(VK_C, false),
+            MakeKeyInput(VK_C, true),
+            MakeKeyInput(VK_LCONTROL, true)
+        };
+        SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
+    }
 
-            // 2. 释放可能仍按下的 Alt / Shift 修饰键，防止干扰 Ctrl+C
-            keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
-            keybd_event(VK_SHIFT, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
-
-            // 3. 发送 Ctrl+C 复制选中文本
-            keybd_event(VK_CONTROL, 0, 0, UIntPtr.Zero);
-            keybd_event(VK_C, 0, 0, UIntPtr.Zero);
-            keybd_event(VK_C, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
-            keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
-
-            // 4. 等待目标应用将选中文字写入系统剪贴板
-            await Task.Delay(240);
-
-            string text = "";
+    private static async Task<string> ReadClipboardTextWithRetryAsync(int maxAttempts = 6, int delayMs = 35)
+    {
+        for (int i = 0; i < maxAttempts; i++)
+        {
             try
             {
                 if (System.Windows.Clipboard.ContainsText())
                 {
-                    text = System.Windows.Clipboard.GetText().Trim();
+                    return System.Windows.Clipboard.GetText().Trim();
                 }
             }
-            catch { }
+            catch
+            {
+            }
+            await Task.Delay(delayMs);
+        }
+        return string.Empty;
+    }
+
+    /// <summary>
+    /// 划词翻译：等待快捷键修饰键抬起后，使用 SendInput 发送纯 Ctrl+C 并基于剪贴板序列号轮询，
+    /// 兼容浏览器、Electron、Office、微信等各类窗口，自动将选中文本填入翻译原文框。
+    /// </summary>
+    public async void TranslateSelection()
+    {
+        if (_isTranslatingSelection) return;
+        _isTranslatingSelection = true;
+
+        try
+        {
+            IntPtr targetHwnd = LastExternalForegroundHwnd;
+            IntPtr currentFg = GetForegroundWindow();
+            bool needRestoreFocus = true;
+
+            if (currentFg != IntPtr.Zero)
+            {
+                GetWindowThreadProcessId(currentFg, out uint fgPid);
+                if (fgPid != (uint)Environment.ProcessId)
+                {
+                    var sb = new StringBuilder(64);
+                    GetClassName(currentFg, sb, sb.Capacity);
+                    string cls = sb.ToString();
+                    if (!cls.Equals("Shell_TrayWnd", StringComparison.OrdinalIgnoreCase) &&
+                        !cls.Equals("NotifyIconOverflowWindow", StringComparison.OrdinalIgnoreCase))
+                    {
+                        targetHwnd = currentFg;
+                        needRestoreFocus = false;
+                    }
+                }
+            }
+
+            // 1. 若从托盘菜单或本程序窗口触发，先将焦点还给之前选中文字的外部窗口
+            if (needRestoreFocus && targetHwnd != IntPtr.Zero)
+            {
+                SetForegroundWindow(targetHwnd);
+                await Task.Delay(120);
+            }
+
+            // 2. 等待用户松开触发热键时的修饰键（Alt/Shift/Ctrl/Win），避免 Ctrl+C 变成 Alt+Shift+Ctrl+C
+            int waited = 0;
+            while (IsAnyModifierPressed() && waited < 450)
+            {
+                await Task.Delay(25);
+                waited += 25;
+            }
+            ReleaseAllModifierKeys();
+            await Task.Delay(35);
+
+            // 3. 记录剪贴板序列号并发送 Ctrl+C，最多尝试两次以兼容部分浏览器/Electron 窗口
+            uint seqBefore = GetClipboardSequenceNumber();
+            bool clipboardUpdated = false;
+
+            for (int attempt = 0; attempt < 2 && !clipboardUpdated; attempt++)
+            {
+                SendCtrlC();
+
+                int pollMs = 0;
+                while (pollMs < 350)
+                {
+                    await Task.Delay(25);
+                    pollMs += 25;
+                    if (GetClipboardSequenceNumber() != seqBefore)
+                    {
+                        clipboardUpdated = true;
+                        break;
+                    }
+                }
+            }
+
+            string text = "";
+            if (clipboardUpdated)
+            {
+                await Task.Delay(25);
+                text = await ReadClipboardTextWithRetryAsync();
+            }
 
             OpenOrUpdateTranslationWindow(text);
         }
         catch
         {
             ShowTranslationWindow();
+        }
+        finally
+        {
+            _isTranslatingSelection = false;
         }
     }
 
@@ -690,7 +859,7 @@ public partial class App : Application
             {
                 try
                 {
-                    System.Windows.Clipboard.SetImage(ScreenCapture.ToBitmapSource(bmp));
+                    ScreenCapture.CopyBitmapToClipboard(bmp);
                 }
                 catch { }
 

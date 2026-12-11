@@ -71,6 +71,7 @@ public partial class TranslationWindow : Window
     public void SetSourceText(string text)
     {
         if (TxtSource == null) return;
+        _debounceTimer?.Stop();
         TxtSource.Text = text ?? string.Empty;
         TxtSource.CaretIndex = TxtSource.Text.Length;
         if (TxtSourcePlaceholder != null)
@@ -83,6 +84,7 @@ public partial class TranslationWindow : Window
         }
         if (IsLoaded && !string.IsNullOrWhiteSpace(TxtSource.Text))
         {
+            _debounceTimer?.Stop();
             TriggerTranslation();
         }
     }
@@ -123,9 +125,19 @@ public partial class TranslationWindow : Window
         Topmost = !Topmost;
         if (PinPath != null)
         {
+            PinPath.Stroke = Topmost
+                ? new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0, 103, 192))
+                : new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(100, 116, 139));
             PinPath.Fill = Topmost
-                ? new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0, 122, 255))
-                : new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(150, 150, 150));
+                ? new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(191, 219, 254))
+                : System.Windows.Media.Brushes.Transparent;
+        }
+        if (BtnPin != null)
+        {
+            BtnPin.Background = Topmost
+                ? new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(224, 242, 254))
+                : System.Windows.Media.Brushes.Transparent;
+            BtnPin.ToolTip = Topmost ? "已固定在最前（点击取消）" : "固定在最前";
         }
     }
 
@@ -349,7 +361,12 @@ public partial class TranslationWindow : Window
     {
         if (TxtSource != null && !string.IsNullOrEmpty(TxtSource.Text))
         {
-            try { Clipboard.SetText(TxtSource.Text); } catch { }
+            try
+            {
+                Clipboard.SetText(TxtSource.Text);
+                ModernToast.ShowSuccess("已复制原文");
+            }
+            catch { }
         }
     }
 
@@ -357,7 +374,12 @@ public partial class TranslationWindow : Window
     {
         if (TxtResult != null && !string.IsNullOrEmpty(TxtResult.Text))
         {
-            try { Clipboard.SetText(TxtResult.Text); } catch { }
+            try
+            {
+                Clipboard.SetText(TxtResult.Text);
+                ModernToast.ShowSuccess("已复制译文");
+            }
+            catch { }
         }
     }
 
