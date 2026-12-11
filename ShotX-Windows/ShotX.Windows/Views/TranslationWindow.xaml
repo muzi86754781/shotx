@@ -271,7 +271,7 @@
                         <TextBox x:Name="TxtSource" BorderThickness="0" Background="Transparent"
                                  AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
                                  FontSize="13.5" Foreground="#0F172A" TextChanged="TxtSource_TextChanged"/>
-                        <TextBlock x:Name="TxtSourcePlaceholder" Text="输入要翻译的文字，或选中屏幕文字后使用划词翻译 (Alt+Shift+F)..."
+                        <TextBlock x:Name="TxtSourcePlaceholder" Text="输入要翻译的文字"
                                    FontSize="13" Foreground="#94A3B8" IsHitTestVisible="False" Margin="2,1,0,0"
                                    Visibility="Visible" TextWrapping="Wrap"/>
                     </Grid>

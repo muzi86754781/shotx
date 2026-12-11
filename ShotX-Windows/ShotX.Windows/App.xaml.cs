@@ -8,6 +8,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Forms;
 using System.Windows.Input;
 using System.Windows.Media.Imaging;
@@ -33,6 +34,9 @@ public partial class App : Application
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+
+    [DllImport("user32.dll")]
+    private static extern uint MapVirtualKey(uint uCode, uint uMapType);
 
     [DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int vKey);
@@ -109,6 +113,9 @@ public partial class App : Application
     private const ushort VK_LWIN = 0x5B;
     private const ushort VK_RWIN = 0x5C;
     private const ushort VK_C = 0x43;
+    private const ushort VK_INSERT = 0x2D;
+    private const ushort VK_MENU_CANCEL_DUMMY = 0xE8; // 未分配虚拟键，用于消除单按 Alt 触发菜单栏激活
+    private const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
     private const uint KEYEVENTF_KEYUP = 0x0002;
     private bool _isTranslatingSelection = false;
 
@@ -601,8 +608,10 @@ public partial class App : Application
             || (GetAsyncKeyState(VK_RWIN) & 0x8000) != 0;
     }
 
-    private static INPUT MakeKeyInput(ushort vk, bool keyUp)
+    private static INPUT MakeKeyInput(ushort vk, bool keyUp, bool extended = false)
     {
+        uint flags = (keyUp ? KEYEVENTF_KEYUP : 0u) | (extended ? KEYEVENTF_EXTENDEDKEY : 0u);
+        ushort scan = (ushort)MapVirtualKey(vk, 0);
         return new INPUT
         {
             type = INPUT_KEYBOARD,
@@ -611,8 +620,8 @@ public partial class App : Application
                 ki = new KEYBDINPUT
                 {
                     wVk = vk,
-                    wScan = 0,
-                    dwFlags = keyUp ? KEYEVENTF_KEYUP : 0,
+                    wScan = scan,
+                    dwFlags = flags,
                     time = 0,
                     dwExtraInfo = UIntPtr.Zero
                 }
@@ -620,18 +629,38 @@ public partial class App : Application
         };
     }
 
+    /// <summary>
+    /// 当热键包含 Alt（例如 Alt+F）时，Windows 会拦截 F 键但把 Alt 透传给前台窗口，
+    /// 松开 Alt 时前台窗口会误判为“单按 Alt”并激活菜单栏（导致失去文本选区焦点）。
+    /// 在松开 Alt 前发送一个无副作用的未分配虚拟键 0xE8，可彻底阻止菜单栏抢占焦点。
+    /// </summary>
+    private static void CancelAltMenuActivation()
+    {
+        if ((GetAsyncKeyState(VK_MENU) & 0x8000) != 0 ||
+            (GetAsyncKeyState(VK_LMENU) & 0x8000) != 0 ||
+            (GetAsyncKeyState(VK_RMENU) & 0x8000) != 0)
+        {
+            var dummy = new[]
+            {
+                MakeKeyInput(VK_MENU_CANCEL_DUMMY, false),
+                MakeKeyInput(VK_MENU_CANCEL_DUMMY, true)
+            };
+            SendInput((uint)dummy.Length, dummy, Marshal.SizeOf<INPUT>());
+        }
+    }
+
     private static void ReleaseAllModifierKeys()
     {
         var inputs = new[]
         {
             MakeKeyInput(VK_LMENU, true),
-            MakeKeyInput(VK_RMENU, true),
+            MakeKeyInput(VK_RMENU, true, extended: true),
             MakeKeyInput(VK_LSHIFT, true),
             MakeKeyInput(VK_RSHIFT, true),
-            MakeKeyInput(VK_LWIN, true),
-            MakeKeyInput(VK_RWIN, true),
+            MakeKeyInput(VK_LWIN, true, extended: true),
+            MakeKeyInput(VK_RWIN, true, extended: true),
             MakeKeyInput(VK_LCONTROL, true),
-            MakeKeyInput(VK_RCONTROL, true)
+            MakeKeyInput(VK_RCONTROL, true, extended: true)
         };
         SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
     }
@@ -646,6 +675,62 @@ public partial class App : Application
             MakeKeyInput(VK_LCONTROL, true)
         };
         SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
+    }
+
+    private static void SendCtrlInsert()
+    {
+        var inputs = new[]
+        {
+            MakeKeyInput(VK_LCONTROL, false),
+            MakeKeyInput(VK_INSERT, false, extended: true),
+            MakeKeyInput(VK_INSERT, true, extended: true),
+            MakeKeyInput(VK_LCONTROL, true)
+        };
+        SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
+    }
+
+    /// <summary>
+    /// 优先通过 Windows UI Automation 直接读取当前焦点控件的选中文本（不依赖剪贴板、不触发菜单栏）。
+    /// 带短超时保护，防止个别慢响应的 COM 窗口阻塞。
+    /// </summary>
+    private static async Task<string> TryGetSelectedTextViaUiAutomationAsync(int timeoutMs = 180)
+    {
+        var task = Task.Run(() =>
+        {
+            try
+            {
+                var focused = AutomationElement.FocusedElement;
+                if (focused != null && focused.TryGetCurrentPattern(TextPattern.Pattern, out object? patternObj) && patternObj is TextPattern textPattern)
+                {
+                    var ranges = textPattern.GetSelection();
+                    if (ranges != null && ranges.Length > 0)
+                    {
+                        var sb = new StringBuilder();
+                        foreach (var r in ranges)
+                        {
+                            string s = r.GetText(16000);
+                            if (!string.IsNullOrEmpty(s))
+                            {
+                                if (sb.Length > 0) sb.AppendLine();
+                                sb.Append(s);
+                            }
+                        }
+                        return sb.ToString().Trim();
+                    }
+                }
+            }
+            catch
+            {
+            }
+            return string.Empty;
+        });
+
+        var completed = await Task.WhenAny(task, Task.Delay(timeoutMs));
+        if (completed == task)
+        {
+            try { return await task; } catch { }
+        }
+        return string.Empty;
     }
 
     private static async Task<string> ReadClipboardTextWithRetryAsync(int maxAttempts = 6, int delayMs = 35)
@@ -668,8 +753,8 @@ public partial class App : Application
     }
 
     /// <summary>
-    /// 划词翻译：等待快捷键修饰键抬起后，使用 SendInput 发送纯 Ctrl+C 并基于剪贴板序列号轮询，
-    /// 兼容浏览器、Electron、Office、微信等各类窗口，自动将选中文本填入翻译原文框。
+    /// 划词翻译：优先使用 UI Automation 无侵入读取选区；若不支持则消除 Alt 菜单栏激活后，
+    /// 等待修饰键抬起并以硬件扫描码发送 Ctrl+C / Ctrl+Insert，基于剪贴板序列号读取并填入原文框。
     /// </summary>
     public async void TranslateSelection()
     {
@@ -706,42 +791,58 @@ public partial class App : Application
                 await Task.Delay(120);
             }
 
-            // 2. 等待用户松开触发热键时的修饰键（Alt/Shift/Ctrl/Win），避免 Ctrl+C 变成 Alt+Shift+Ctrl+C
-            int waited = 0;
-            while (IsAnyModifierPressed() && waited < 450)
+            // 2. 立即阻止 Alt+F 等含 Alt 热键松开后激活前台窗口菜单栏
+            CancelAltMenuActivation();
+
+            // 3. 优先尝试通过 UI Automation 直接获取当前选中文本（极速、不污染剪贴板）
+            string text = await TryGetSelectedTextViaUiAutomationAsync(180);
+
+            if (string.IsNullOrWhiteSpace(text))
             {
-                await Task.Delay(25);
-                waited += 25;
-            }
-            ReleaseAllModifierKeys();
-            await Task.Delay(35);
-
-            // 3. 记录剪贴板序列号并发送 Ctrl+C，最多尝试两次以兼容部分浏览器/Electron 窗口
-            uint seqBefore = GetClipboardSequenceNumber();
-            bool clipboardUpdated = false;
-
-            for (int attempt = 0; attempt < 2 && !clipboardUpdated; attempt++)
-            {
-                SendCtrlC();
-
-                int pollMs = 0;
-                while (pollMs < 350)
+                // 4. 等待用户松开触发热键时的修饰键，避免 Ctrl+C 变成 Alt+Ctrl+C
+                int waited = 0;
+                while (IsAnyModifierPressed() && waited < 450)
                 {
                     await Task.Delay(25);
-                    pollMs += 25;
-                    if (GetClipboardSequenceNumber() != seqBefore)
+                    waited += 25;
+                }
+                ReleaseAllModifierKeys();
+                await Task.Delay(40);
+
+                // 5. 记录剪贴板序列号并依次尝试 Ctrl+C（两次）与 Ctrl+Insert（兼容终端/部分编辑器）
+                uint seqBefore = GetClipboardSequenceNumber();
+                bool clipboardUpdated = false;
+
+                for (int attempt = 0; attempt < 3 && !clipboardUpdated; attempt++)
+                {
+                    if (attempt < 2)
                     {
-                        clipboardUpdated = true;
-                        break;
+                        SendCtrlC();
+                    }
+                    else
+                    {
+                        SendCtrlInsert();
+                    }
+
+                    int pollMs = 0;
+                    int maxPollMs = attempt == 0 ? 320 : 260;
+                    while (pollMs < maxPollMs)
+                    {
+                        await Task.Delay(25);
+                        pollMs += 25;
+                        if (GetClipboardSequenceNumber() != seqBefore)
+                        {
+                            clipboardUpdated = true;
+                            break;
+                        }
                     }
                 }
-            }
 
-            string text = "";
-            if (clipboardUpdated)
-            {
-                await Task.Delay(25);
-                text = await ReadClipboardTextWithRetryAsync();
+                if (clipboardUpdated)
+                {
+                    await Task.Delay(25);
+                    text = await ReadClipboardTextWithRetryAsync();
+                }
             }
 
             OpenOrUpdateTranslationWindow(text);

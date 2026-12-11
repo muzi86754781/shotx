@@ -9,6 +9,8 @@
         AllowsTransparency="True"
         Background="Transparent"
         Icon="pack://application:,,,/Resources/app.ico"
+        FontFamily="Segoe UI Variable Text, Microsoft YaHei UI, Segoe UI"
+        TextOptions.TextFormattingMode="Display"
         KeyDown="Window_KeyDown">
     <Window.Resources>
         <!-- Windows 11 顶部Tab切换样式 -->
@@ -113,14 +115,14 @@
         <!-- Windows 11 卡片容器样式 -->
         <Style x:Key="CardBorderStyle" TargetType="Border">
             <Setter Property="Background" Value="#FFFFFF"/>
-            <Setter Property="CornerRadius" Value="10"/>
-            <Setter Property="BorderBrush" Value="#E2E8F0"/>
+            <Setter Property="CornerRadius" Value="12"/>
+            <Setter Property="BorderBrush" Value="#E5E9F0"/>
             <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="Padding" Value="20,16"/>
+            <Setter Property="Padding" Value="22,18"/>
             <Setter Property="Margin" Value="0,0,0,14"/>
             <Setter Property="Effect">
                 <Setter.Value>
-                    <DropShadowEffect BlurRadius="10" ShadowDepth="1" Opacity="0.04" Color="#0F172A"/>
+                    <DropShadowEffect BlurRadius="12" ShadowDepth="1" Opacity="0.05" Color="#0F172A"/>
                 </Setter.Value>
             </Setter>
         </Style>
@@ -282,24 +284,130 @@
 
         <!-- 快捷键键帽输入框样式 -->
         <Style x:Key="KeycapBoxStyle" TargetType="TextBox">
-            <Setter Property="Width" Value="108"/>
-            <Setter Property="Height" Value="26"/>
+            <Setter Property="Width" Value="116"/>
+            <Setter Property="Height" Value="28"/>
             <Setter Property="TextAlignment" Value="Center"/>
             <Setter Property="IsReadOnly" Value="True"/>
             <Setter Property="VerticalContentAlignment" Value="Center"/>
-            <Setter Property="FontSize" Value="11.5"/>
+            <Setter Property="FontSize" Value="12"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Foreground" Value="#1E293B"/>
+            <Setter Property="Foreground" Value="#0F172A"/>
             <Setter Property="Background" Value="#F8FAFC"/>
             <Setter Property="BorderBrush" Value="#CBD5E1"/>
             <Setter Property="BorderThickness" Value="1,1,1,2"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="TextBox">
-                        <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="5">
+                        <Border x:Name="keyBd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6" SnapsToDevicePixels="True">
                             <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="Center" HorizontalAlignment="Center"/>
                         </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="keyBd" Property="BorderBrush" Value="#94A3B8"/>
+                                <Setter TargetName="keyBd" Property="Background" Value="#FFFFFF"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="keyBd" Property="BorderBrush" Value="#0067C0"/>
+                                <Setter TargetName="keyBd" Property="Background" Value="#EFF6FF"/>
+                                <Setter Property="Foreground" Value="#0067C0"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
                     </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 现代化下拉选择框样式 -->
+        <Style x:Key="ModernComboBoxStyle" TargetType="ComboBox">
+            <Setter Property="Height" Value="32"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="FontWeight" Value="Medium"/>
+            <Setter Property="Foreground" Value="#1E293B"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBox">
+                        <Grid SnapsToDevicePixels="True">
+                            <ToggleButton x:Name="ToggleButton" Focusable="False" ClickMode="Press"
+                                          IsChecked="{Binding Path=IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+                                <ToggleButton.Template>
+                                    <ControlTemplate TargetType="ToggleButton">
+                                        <Border x:Name="cmbBd" Background="#FFFFFF" BorderBrush="#CBD5E1" BorderThickness="1" CornerRadius="7" SnapsToDevicePixels="True">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="28"/>
+                                                </Grid.ColumnDefinitions>
+                                                <Path x:Name="cmbArrow" Grid.Column="1" Data="M 0,0 L 4,4 L 8,0"
+                                                      Stroke="#64748B" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            </Grid>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="cmbBd" Property="BorderBrush" Value="#0067C0"/>
+                                                <Setter TargetName="cmbBd" Property="Background" Value="#F8FAFC"/>
+                                                <Setter TargetName="cmbArrow" Property="Stroke" Value="#0067C0"/>
+                                            </Trigger>
+                                            <Trigger Property="IsChecked" Value="True">
+                                                <Setter TargetName="cmbBd" Property="BorderBrush" Value="#0067C0"/>
+                                                <Setter TargetName="cmbArrow" Property="Stroke" Value="#0067C0"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </ToggleButton.Template>
+                            </ToggleButton>
+                            <ContentPresenter x:Name="ContentSite" IsHitTestVisible="False"
+                                              Content="{TemplateBinding SelectionBoxItem}"
+                                              ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                                              Margin="11,0,28,0" VerticalAlignment="Center" HorizontalAlignment="Left"/>
+                            <Popup x:Name="Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}"
+                                   AllowsTransparency="True" Focusable="False" PopupAnimation="Slide">
+                                <Border Background="#FFFFFF" BorderBrush="#CBD5E1" BorderThickness="1" CornerRadius="8"
+                                        Margin="0,4,0,0" Padding="4" MinWidth="{TemplateBinding ActualWidth}">
+                                    <Border.Effect>
+                                        <DropShadowEffect BlurRadius="12" ShadowDepth="3" Opacity="0.16" Color="#0F172A"/>
+                                    </Border.Effect>
+                                    <ScrollViewer MaxHeight="200">
+                                        <StackPanel IsItemsHost="True"/>
+                                    </ScrollViewer>
+                                </Border>
+                            </Popup>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Setter Property="ItemContainerStyle">
+                <Setter.Value>
+                    <Style TargetType="ComboBoxItem">
+                        <Setter Property="Padding" Value="10,7"/>
+                        <Setter Property="FontSize" Value="12.5"/>
+                        <Setter Property="Foreground" Value="#1E293B"/>
+                        <Setter Property="Cursor" Value="Hand"/>
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="ComboBoxItem">
+                                    <Border x:Name="itemBd" Background="Transparent" CornerRadius="5" Padding="{TemplateBinding Padding}">
+                                        <ContentPresenter VerticalAlignment="Center"/>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsHighlighted" Value="True">
+                                            <Setter TargetName="itemBd" Property="Background" Value="#EFF6FF"/>
+                                            <Setter Property="Foreground" Value="#0067C0"/>
+                                        </Trigger>
+                                        <Trigger Property="IsSelected" Value="True">
+                                            <Setter TargetName="itemBd" Property="Background" Value="#E0F2FE"/>
+                                            <Setter Property="Foreground" Value="#0067C0"/>
+                                            <Setter Property="FontWeight" Value="SemiBold"/>
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
                 </Setter.Value>
             </Setter>
         </Style>
@@ -331,7 +439,7 @@
                         <Image Source="pack://application:,,,/Resources/icon.png" Width="22" Height="22" RenderOptions.BitmapScalingMode="HighQuality" Margin="0,0,10,0"/>
                         <TextBlock Text="ShotX 设置中心" FontSize="13.5" FontWeight="Bold" Foreground="#0F172A" VerticalAlignment="Center"/>
                         <Border Background="#E0F2FE" CornerRadius="4" Padding="6,2" Margin="8,0,0,0" VerticalAlignment="Center">
-                            <TextBlock Text="v1.9.39" FontSize="10.5" FontWeight="SemiBold" Foreground="#0284C7"/>
+                            <TextBlock Text="v1.9.40" FontSize="10.5" FontWeight="SemiBold" Foreground="#0284C7"/>
                         </Border>
                     </StackPanel>
 
@@ -339,18 +447,48 @@
                     <Border Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Center"
                             Background="#E2E8F0" CornerRadius="8" Padding="3">
                         <StackPanel Orientation="Horizontal">
-                            <RadioButton x:Name="TabSettings" Content="⚙️  偏好设置" Style="{StaticResource SegmentBtnStyle}" IsChecked="True" Checked="TabSettings_Checked"/>
-                            <RadioButton x:Name="TabHistory" Content="🕘  历史记录" Style="{StaticResource SegmentBtnStyle}" Checked="TabHistory_Checked"/>
+                            <RadioButton x:Name="TabSettings" Style="{StaticResource SegmentBtnStyle}" IsChecked="True" Checked="TabSettings_Checked">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Viewbox Width="13" Height="13" Margin="0,0,6,0" VerticalAlignment="Center">
+                                        <Canvas Width="24" Height="24">
+                                            <Path Data="M 12,15 A 3,3 0 1 0 12,9 A 3,3 0 1 0 12,15 Z M 19.4,15 A 1.65,1.65 0 0 0 19.73,16.82 L 19.79,16.88 A 2,2 0 0 1 16.96,19.71 L 16.9,19.65 A 1.65,1.65 0 0 0 15.08,19.32 A 1.65,1.65 0 0 0 14.08,20.83 L 14.08,21 A 2,2 0 0 1 10.08,21 L 10.08,20.91 A 1.65,1.65 0 0 0 9,19.4 A 1.65,1.65 0 0 0 7.18,19.73 L 7.12,19.79 A 2,2 0 0 1 4.29,16.96 L 4.35,16.9 A 1.65,1.65 0 0 0 4.68,15.08 A 1.65,1.65 0 0 0 3.17,14.08 L 3,14.08 A 2,2 0 0 1 3,10.08 L 3.09,10.08 A 1.65,1.65 0 0 0 4.6,9 A 1.65,1.65 0 0 0 4.27,7.18 L 4.21,7.12 A 2,2 0 0 1 7.04,4.29 L 7.1,4.35 A 1.65,1.65 0 0 0 8.92,4.68 L 9,4.68 A 1.65,1.65 0 0 0 9.92,3.17 L 9.92,3 A 2,2 0 0 1 13.92,3 L 13.92,3.09 A 1.65,1.65 0 0 0 14.92,4.6 A 1.65,1.65 0 0 0 16.74,4.27 L 16.8,4.21 A 2,2 0 0 1 19.63,7.04 L 19.57,7.1 A 1.65,1.65 0 0 0 19.24,8.92 L 19.24,9 A 1.65,1.65 0 0 0 20.75,9.92 L 21,9.92 A 2,2 0 0 1 21,13.92 L 20.91,13.92 A 1.65,1.65 0 0 0 19.4,15 Z"
+                                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                                                  StrokeThickness="1.9" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                                        </Canvas>
+                                    </Viewbox>
+                                    <TextBlock Text="偏好设置" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </RadioButton>
+                            <RadioButton x:Name="TabHistory" Style="{StaticResource SegmentBtnStyle}" Checked="TabHistory_Checked">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Viewbox Width="13" Height="13" Margin="0,0,6,0" VerticalAlignment="Center">
+                                        <Canvas Width="24" Height="24">
+                                            <Path Data="M 3,12 A 9,9 0 1 0 6,5.3 L 3,8 M 3,3 L 3,8 L 8,8 M 12,7 L 12,12 L 15.5,14"
+                                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                                                  StrokeThickness="1.9" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                                        </Canvas>
+                                    </Viewbox>
+                                    <TextBlock Text="历史记录" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </RadioButton>
                         </StackPanel>
                     </Border>
 
                     <!-- 右侧：标准 Windows 11 最小化与关闭按钮 -->
                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                         <Button Style="{StaticResource CaptionBtnStyle}" Click="BtnMinimize_Click" ToolTip="最小化">
-                            <TextBlock Text="─" FontSize="11" FontWeight="Bold"/>
+                            <Viewbox Width="12" Height="12">
+                                <Canvas Width="24" Height="24">
+                                    <Path Data="M 5,12 L 19,12" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                </Canvas>
+                            </Viewbox>
                         </Button>
                         <Button Style="{StaticResource CaptionCloseBtnStyle}" Margin="2,0,0,0" Click="BtnClose_Click" ToolTip="关闭">
-                            <TextBlock Text="✕" FontSize="12" FontWeight="Bold"/>
+                            <Viewbox Width="12" Height="12">
+                                <Canvas Width="24" Height="24">
+                                    <Path Data="M 18,6 L 6,18 M 6,6 L 18,18" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                </Canvas>
+                            </Viewbox>
                         </Button>
                     </StackPanel>
                 </Grid>
@@ -389,19 +527,89 @@
 
                         <!-- 分类快速导航菜单 -->
                         <StackPanel Grid.Row="1">
-                            <TextBlock Text="功能导航" FontSize="11" FontWeight="SemiBold" Foreground="#94A3B8" Margin="8,0,0,6"/>
-                            <Button Style="{StaticResource Win11NavBtnStyle}" Click="NavGeneral_Click" Content="⚙️   通用与存储路径"/>
-                            <Button Style="{StaticResource Win11NavBtnStyle}" Click="NavAi_Click" Content="🌐   识别与翻译服务"/>
-                            <Button Style="{StaticResource Win11NavBtnStyle}" Click="NavHotkeys_Click" Content="⌨️   全局快捷键配置"/>
-                            <Button Style="{StaticResource Win11NavBtnStyle}" Click="NavHistory_Click" Content="🕘   历史记录管理"/>
-                            <Button Style="{StaticResource Win11NavBtnStyle}" Click="NavAbout_Click" Content="ℹ️   关于 ShotX"/>
+                            <TextBlock Text="功能导航" FontSize="11" FontWeight="SemiBold" Foreground="#94A3B8" Margin="10,2,0,8"/>
+                            <Button Style="{StaticResource Win11NavBtnStyle}" Click="NavGeneral_Click">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Viewbox Width="15" Height="15" Margin="0,0,10,0">
+                                        <Canvas Width="24" Height="24">
+                                            <Path Data="M 12,15 A 3,3 0 1 0 12,9 A 3,3 0 1 0 12,15 Z M 19.4,15 A 1.65,1.65 0 0 0 19.73,16.82 L 19.79,16.88 A 2,2 0 0 1 16.96,19.71 L 16.9,19.65 A 1.65,1.65 0 0 0 15.08,19.32 A 1.65,1.65 0 0 0 14.08,20.83 L 14.08,21 A 2,2 0 0 1 10.08,21 L 10.08,20.91 A 1.65,1.65 0 0 0 9,19.4 A 1.65,1.65 0 0 0 7.18,19.73 L 7.12,19.79 A 2,2 0 0 1 4.29,16.96 L 4.35,16.9 A 1.65,1.65 0 0 0 4.68,15.08 A 1.65,1.65 0 0 0 3.17,14.08 L 3,14.08 A 2,2 0 0 1 3,10.08 L 3.09,10.08 A 1.65,1.65 0 0 0 4.6,9 A 1.65,1.65 0 0 0 4.27,7.18 L 4.21,7.12 A 2,2 0 0 1 7.04,4.29 L 7.1,4.35 A 1.65,1.65 0 0 0 8.92,4.68 L 9,4.68 A 1.65,1.65 0 0 0 9.92,3.17 L 9.92,3 A 2,2 0 0 1 13.92,3 L 13.92,3.09 A 1.65,1.65 0 0 0 14.92,4.6 A 1.65,1.65 0 0 0 16.74,4.27 L 16.8,4.21 A 2,2 0 0 1 19.63,7.04 L 19.57,7.1 A 1.65,1.65 0 0 0 19.24,8.92 L 19.24,9 A 1.65,1.65 0 0 0 20.75,9.92 L 21,9.92 A 2,2 0 0 1 21,13.92 L 20.91,13.92 A 1.65,1.65 0 0 0 19.4,15 Z"
+                                                  Stroke="#2563EB" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                                        </Canvas>
+                                    </Viewbox>
+                                    <TextBlock Text="通用与存储路径" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource Win11NavBtnStyle}" Click="NavAi_Click">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Viewbox Width="15" Height="15" Margin="0,0,10,0">
+                                        <Canvas Width="24" Height="24">
+                                            <Path Data="M 12,2 A 10,10 0 1 0 12,22 A 10,10 0 1 0 12,2 Z M 2,12 L 22,12 M 12,2 A 15.3,15.3 0 0 1 16,12 A 15.3,15.3 0 0 1 12,22 A 15.3,15.3 0 0 1 8,12 A 15.3,15.3 0 0 1 12,2 Z"
+                                                  Stroke="#7C3AED" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                                        </Canvas>
+                                    </Viewbox>
+                                    <TextBlock Text="识别与翻译服务" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource Win11NavBtnStyle}" Click="NavHotkeys_Click">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Viewbox Width="15" Height="15" Margin="0,0,10,0">
+                                        <Canvas Width="24" Height="24">
+                                            <Path Data="M 4,6 L 20,6 A 2,2 0 0 1 22,8 L 22,16 A 2,2 0 0 1 20,18 L 4,18 A 2,2 0 0 1 2,16 L 2,8 A 2,2 0 0 1 4,6 Z M 6,10 L 6.01,10 M 10,10 L 10.01,10 M 14,10 L 14.01,10 M 18,10 L 18.01,10 M 8,14 L 16,14"
+                                                  Stroke="#D97706" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                                        </Canvas>
+                                    </Viewbox>
+                                    <TextBlock Text="全局快捷键配置" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource Win11NavBtnStyle}" Click="NavHistory_Click">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Viewbox Width="15" Height="15" Margin="0,0,10,0">
+                                        <Canvas Width="24" Height="24">
+                                            <Path Data="M 3,12 A 9,9 0 1 0 6,5.3 L 3,8 M 3,3 L 3,8 L 8,8 M 12,7 L 12,12 L 15.5,14"
+                                                  Stroke="#059669" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                                        </Canvas>
+                                    </Viewbox>
+                                    <TextBlock Text="历史记录管理" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource Win11NavBtnStyle}" Click="NavAbout_Click">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Viewbox Width="15" Height="15" Margin="0,0,10,0">
+                                        <Canvas Width="24" Height="24">
+                                            <Path Data="M 12,2 A 10,10 0 1 0 12,22 A 10,10 0 1 0 12,2 Z M 12,16 L 12,12 M 12,8 L 12.01,8"
+                                                  Stroke="#0284C7" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                                        </Canvas>
+                                    </Viewbox>
+                                    <TextBlock Text="关于 ShotX" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
                         </StackPanel>
 
                         <!-- 侧栏底部快捷操作 -->
                         <StackPanel Grid.Row="2">
                             <Separator Background="#E2E8F0" Margin="0,0,0,10"/>
-                            <Button Content="☕  支持作者" Style="{StaticResource PrimaryPillBtnStyle}" HorizontalAlignment="Stretch" Margin="0,0,0,8" Click="BtnSupport_Click"/>
-                            <Button Content="⏻  退出 ShotX" Style="{StaticResource SmallBtnStyle}" HorizontalAlignment="Stretch" Click="BtnExit_Click"/>
+                            <Button Style="{StaticResource PrimaryPillBtnStyle}" HorizontalAlignment="Stretch" Margin="0,0,0,8" Padding="12,7" Click="BtnSupport_Click">
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <Viewbox Width="14" Height="14" Margin="0,0,7,0">
+                                        <Canvas Width="24" Height="24">
+                                            <Path Data="M 20.84,4.61 A 5.5,5.5 0 0 0 13.06,4.61 L 12,5.67 L 10.94,4.61 A 5.5,5.5 0 0 0 3.16,12.39 L 12,21.23 L 20.84,12.39 A 5.5,5.5 0 0 0 20.84,4.61 Z"
+                                                  Stroke="#FFFFFF" Fill="#FFFFFF" StrokeThickness="1.6" StrokeLineJoin="Round"/>
+                                        </Canvas>
+                                    </Viewbox>
+                                    <TextBlock Text="支持作者" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{StaticResource SmallBtnStyle}" HorizontalAlignment="Stretch" Padding="12,7" Click="BtnExit_Click">
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <Viewbox Width="14" Height="14" Margin="0,0,7,0">
+                                        <Canvas Width="24" Height="24">
+                                            <Path Data="M 18.36,6.64 A 9,9 0 1 1 5.64,6.64 M 12,2 L 12,12"
+                                                  Stroke="#475569" StrokeThickness="1.9" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                        </Canvas>
+                                    </Viewbox>
+                                    <TextBlock Text="退出 ShotX" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
                         </StackPanel>
                     </Grid>
                 </Border>
@@ -445,7 +653,12 @@
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="*"/>
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Column="0" Text="🔍" FontSize="11.5" Foreground="#64748B" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                    <Viewbox Grid.Column="0" Width="13" Height="13" Margin="0,0,8,0" VerticalAlignment="Center">
+                                        <Canvas Width="24" Height="24">
+                                            <Path Data="M 11,19 A 8,8 0 1 0 11,3 A 8,8 0 1 0 11,19 Z M 21,21 L 16.65,16.65"
+                                                  Stroke="#94A3B8" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                        </Canvas>
+                                    </Viewbox>
                                     <TextBox x:Name="TxtHistorySearch" Grid.Column="1" BorderThickness="0" Background="Transparent"
                                              FontSize="12.5" Foreground="#0F172A" VerticalAlignment="Center" TextChanged="TxtHistorySearch_TextChanged"/>
                                     <TextBlock x:Name="TxtHistoryPlaceholder" Grid.Column="1" Text="输入关键词搜索截图、录屏、录音、OCR 文字、翻译或剪贴板记录..." FontSize="12" Foreground="#94A3B8"
@@ -457,8 +670,18 @@
                                 <TextBlock x:Name="TxtHistoryCount" Text="录屏 · 共 0 条记录" FontSize="12" FontWeight="SemiBold" Foreground="#475569" VerticalAlignment="Center"/>
                             </Border>
 
-                            <Button Grid.Column="2" Content="🗑️ 清空当前分类" Style="{StaticResource SmallBtnStyle}" Height="32" Margin="8,0,0,0" VerticalAlignment="Center"
-                                    Click="BtnClearCurrentHistory_Click"/>
+                            <Button Grid.Column="2" Style="{StaticResource SmallBtnStyle}" Height="32" Margin="8,0,0,0" VerticalAlignment="Center"
+                                    Click="BtnClearCurrentHistory_Click">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Viewbox Width="13" Height="13" Margin="0,0,5,0">
+                                        <Canvas Width="24" Height="24">
+                                            <Path Data="M 3,6 L 21,6 M 8,6 L 8,4 A 1,1 0 0 1 9,3 L 15,3 A 1,1 0 0 1 16,4 L 16,6 M 19,6 L 18,20 A 2,2 0 0 1 16,22 L 8,22 A 2,2 0 0 1 6,20 L 5,6"
+                                                  Stroke="#DC2626" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                                        </Canvas>
+                                    </Viewbox>
+                                    <TextBlock Text="清空当前分类" Foreground="#DC2626" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
                         </Grid>
 
                         <!-- 第 3 行：内容展示区 (参照 macOS 端卡片样式，增加缩略图、双语翻译卡片与直达打开 - 解决需求 7) -->
@@ -583,16 +806,21 @@
                             <!-- 卡片 1: 通用设置 -->
                             <Border x:Name="CardGeneral" Style="{StaticResource CardBorderStyle}">
                                 <StackPanel>
-                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
-                                        <Border Background="#EFF6FF" CornerRadius="8" Width="34" Height="34" Margin="0,0,12,0">
-                                            <TextBlock Text="⚙️" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
+                                        <Border Background="#EFF6FF" BorderBrush="#DBEAFE" BorderThickness="1" CornerRadius="9" Width="36" Height="36" Margin="0,0,12,0">
+                                            <Viewbox Width="18" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                <Canvas Width="24" Height="24">
+                                                    <Path Data="M 12,15 A 3,3 0 1 0 12,9 A 3,3 0 1 0 12,15 Z M 19.4,15 A 1.65,1.65 0 0 0 19.73,16.82 L 19.79,16.88 A 2,2 0 0 1 16.96,19.71 L 16.9,19.65 A 1.65,1.65 0 0 0 15.08,19.32 A 1.65,1.65 0 0 0 14.08,20.83 L 14.08,21 A 2,2 0 0 1 10.08,21 L 10.08,20.91 A 1.65,1.65 0 0 0 9,19.4 A 1.65,1.65 0 0 0 7.18,19.73 L 7.12,19.79 A 2,2 0 0 1 4.29,16.96 L 4.35,16.9 A 1.65,1.65 0 0 0 4.68,15.08 A 1.65,1.65 0 0 0 3.17,14.08 L 3,14.08 A 2,2 0 0 1 3,10.08 L 3.09,10.08 A 1.65,1.65 0 0 0 4.6,9 A 1.65,1.65 0 0 0 4.27,7.18 L 4.21,7.12 A 2,2 0 0 1 7.04,4.29 L 7.1,4.35 A 1.65,1.65 0 0 0 8.92,4.68 L 9,4.68 A 1.65,1.65 0 0 0 9.92,3.17 L 9.92,3 A 2,2 0 0 1 13.92,3 L 13.92,3.09 A 1.65,1.65 0 0 0 14.92,4.6 A 1.65,1.65 0 0 0 16.74,4.27 L 16.8,4.21 A 2,2 0 0 1 19.63,7.04 L 19.57,7.1 A 1.65,1.65 0 0 0 19.24,8.92 L 19.24,9 A 1.65,1.65 0 0 0 20.75,9.92 L 21,9.92 A 2,2 0 0 1 21,13.92 L 20.91,13.92 A 1.65,1.65 0 0 0 19.4,15 Z"
+                                                          Stroke="#2563EB" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                                                </Canvas>
+                                            </Viewbox>
                                         </Border>
                                         <StackPanel VerticalAlignment="Center">
-                                            <TextBlock Text="通用设置" FontSize="14.5" FontWeight="Bold" Foreground="#0F172A"/>
-                                            <TextBlock Text="管理 Windows 系统登录自启与常驻后台行为" FontSize="11.5" Foreground="#64748B" Margin="0,2,0,0"/>
+                                            <TextBlock Text="通用设置" FontSize="15" FontWeight="SemiBold" Foreground="#0F172A"/>
+                                            <TextBlock Text="管理 Windows 系统登录自启与常驻后台行为" FontSize="12" Foreground="#64748B" Margin="0,2,0,0"/>
                                         </StackPanel>
                                     </StackPanel>
-                                    <Separator Background="#F1F5F9" Margin="0,0,0,12"/>
+                                    <Separator Background="#F1F5F9" Margin="0,0,0,14"/>
                                     <Grid>
                                         <StackPanel VerticalAlignment="Center" Margin="0,0,130,0">
                                             <TextBlock Text="开机自动启动 ShotX" FontSize="13" FontWeight="SemiBold" Foreground="#1E293B"/>
@@ -606,16 +834,21 @@
                             <!-- 卡片 2: 截图保存与格式设置 -->
                             <Border Style="{StaticResource CardBorderStyle}">
                                 <StackPanel>
-                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
-                                        <Border Background="#F0FDF4" CornerRadius="8" Width="34" Height="34" Margin="0,0,12,0">
-                                            <TextBlock Text="🖼️" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
+                                        <Border Background="#ECFDF5" BorderBrush="#D1FAE5" BorderThickness="1" CornerRadius="9" Width="36" Height="36" Margin="0,0,12,0">
+                                            <Viewbox Width="18" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                <Canvas Width="24" Height="24">
+                                                    <Path Data="M 5,3 L 19,3 A 2,2 0 0 1 21,5 L 21,19 A 2,2 0 0 1 19,21 L 5,21 A 2,2 0 0 1 3,19 L 3,5 A 2,2 0 0 1 5,3 Z M 8.5,10 A 1.5,1.5 0 1 0 8.5,7 A 1.5,1.5 0 1 0 8.5,10 Z M 21,15 L 16,10 L 5,21"
+                                                          Stroke="#059669" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                                                </Canvas>
+                                            </Viewbox>
                                         </Border>
                                         <StackPanel VerticalAlignment="Center">
-                                            <TextBlock Text="截图与图像保存" FontSize="14.5" FontWeight="Bold" Foreground="#0F172A"/>
-                                            <TextBlock Text="默认保存到系统下载目录 (Downloads)，支持自由更改自定义保存路径" FontSize="11.5" Foreground="#64748B" Margin="0,2,0,0"/>
+                                            <TextBlock Text="截图与图像保存" FontSize="15" FontWeight="SemiBold" Foreground="#0F172A"/>
+                                            <TextBlock Text="默认保存到系统下载目录 (Downloads)，支持自由更改自定义保存路径" FontSize="12" Foreground="#64748B" Margin="0,2,0,0"/>
                                         </StackPanel>
                                     </StackPanel>
-                                    <Separator Background="#F1F5F9" Margin="0,0,0,12"/>
+                                    <Separator Background="#F1F5F9" Margin="0,0,0,14"/>
 
                                     <!-- 保存格式 -->
                                     <Grid Margin="0,0,0,14">
@@ -623,23 +856,23 @@
                                             <TextBlock Text="默认图像编码格式" FontSize="13" FontWeight="SemiBold" Foreground="#1E293B"/>
                                             <TextBlock Text="支持 PNG (无损透明推荐)、JPG (高压缩小体积)、WEBP" FontSize="11.5" Foreground="#64748B" Margin="0,3,0,0"/>
                                         </StackPanel>
-                                        <ComboBox x:Name="CmbImageFormat" HorizontalAlignment="Right" VerticalAlignment="Center" Width="165" Height="30" VerticalContentAlignment="Center" SelectedIndex="0" SelectionChanged="CmbImageFormat_SelectionChanged">
+                                        <ComboBox x:Name="CmbImageFormat" Style="{StaticResource ModernComboBoxStyle}" HorizontalAlignment="Right" VerticalAlignment="Center" Width="178" SelectedIndex="0" SelectionChanged="CmbImageFormat_SelectionChanged">
                                             <ComboBoxItem Content="PNG (无损高质量)"/>
                                             <ComboBoxItem Content="JPG (体积小)"/>
                                             <ComboBoxItem Content="WEBP (高效压缩)"/>
                                         </ComboBox>
                                     </Grid>
 
-                                    <Separator Background="#F1F5F9" Margin="0,0,0,12"/>
+                                    <Separator Background="#F1F5F9" Margin="0,0,0,14"/>
 
                                     <!-- 截图保存路径 -->
                                     <Grid>
-                                        <StackPanel VerticalAlignment="Center" Margin="0,0,150,0">
+                                        <StackPanel VerticalAlignment="Center" Margin="0,0,160,0">
                                             <TextBlock Text="截图默认保存路径" FontSize="13" FontWeight="SemiBold" Foreground="#1E293B"/>
-                                            <Border Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="5" Padding="8,4" Margin="0,5,0,4" HorizontalAlignment="Left">
-                                                <TextBlock x:Name="TxtSavePath" Text="C:\Users\Administrator\Downloads" FontSize="11.5" FontFamily="Consolas, Microsoft YaHei" Foreground="#0F172A" TextTrimming="CharacterEllipsis"/>
+                                            <Border Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="6" Padding="10,5" Margin="0,6,0,5" HorizontalAlignment="Left">
+                                                <TextBlock x:Name="TxtSavePath" Text="C:\Users\Administrator\Downloads" FontSize="11.5" FontFamily="Consolas, Microsoft YaHei UI" Foreground="#334155" TextTrimming="CharacterEllipsis"/>
                                             </Border>
-                                            <TextBlock Text="所有区域截图、窗口截图、全屏截图与长截图均默认自动保存至此目录" FontSize="11" Foreground="#64748B"/>
+                                            <TextBlock Text="所有区域截图、窗口截图、全屏截图与长截图均默认自动保存至此目录" FontSize="11.5" Foreground="#64748B"/>
                                         </StackPanel>
                                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                                             <Button Content="更改目录..." Style="{StaticResource AccentBtnStyle}" Margin="0,0,8,0" Click="BtnChangeSavePath_Click"/>
@@ -652,25 +885,30 @@
                             <!-- 卡片 3: 录屏与录音保存设置 -->
                             <Border Style="{StaticResource CardBorderStyle}">
                                 <StackPanel>
-                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
-                                        <Border Background="#FEF2F2" CornerRadius="8" Width="34" Height="34" Margin="0,0,12,0">
-                                            <TextBlock Text="🎥" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
+                                        <Border Background="#FEF2F2" BorderBrush="#FECACA" BorderThickness="1" CornerRadius="9" Width="36" Height="36" Margin="0,0,12,0">
+                                            <Viewbox Width="18" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                <Canvas Width="24" Height="24">
+                                                    <Path Data="M 23,7 L 16,12 L 23,17 Z M 3,5 L 14,5 A 2,2 0 0 1 16,7 L 16,17 A 2,2 0 0 1 14,19 L 3,19 A 2,2 0 0 1 1,17 L 1,7 A 2,2 0 0 1 3,5 Z"
+                                                          Stroke="#DC2626" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                                                </Canvas>
+                                            </Viewbox>
                                         </Border>
                                         <StackPanel VerticalAlignment="Center">
-                                            <TextBlock Text="录屏与录音存储路径" FontSize="14.5" FontWeight="Bold" Foreground="#0F172A"/>
-                                            <TextBlock Text="配置屏幕录制 (MP4/GIF) 与麦克风声音录制 (WAV) 的保存目录" FontSize="11.5" Foreground="#64748B" Margin="0,2,0,0"/>
+                                            <TextBlock Text="录屏与录音存储路径" FontSize="15" FontWeight="SemiBold" Foreground="#0F172A"/>
+                                            <TextBlock Text="配置屏幕录制 (MP4/GIF) 与麦克风声音录制 (WAV) 的保存目录" FontSize="12" Foreground="#64748B" Margin="0,2,0,0"/>
                                         </StackPanel>
                                     </StackPanel>
-                                    <Separator Background="#F1F5F9" Margin="0,0,0,12"/>
+                                    <Separator Background="#F1F5F9" Margin="0,0,0,14"/>
 
                                     <!-- 录屏保存路径 -->
                                     <Grid Margin="0,0,0,14">
-                                        <StackPanel VerticalAlignment="Center" Margin="0,0,150,0">
-                                            <TextBlock Text="⏺  屏幕录制保存路径" FontSize="13" FontWeight="SemiBold" Foreground="#1E293B"/>
-                                            <Border Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="5" Padding="8,4" Margin="0,5,0,4" HorizontalAlignment="Left">
-                                                <TextBlock x:Name="TxtRecordPath" Text="C:\Users\Administrator\Downloads" FontSize="11.5" FontFamily="Consolas, Microsoft YaHei" Foreground="#0F172A" TextTrimming="CharacterEllipsis"/>
+                                        <StackPanel VerticalAlignment="Center" Margin="0,0,160,0">
+                                            <TextBlock Text="屏幕录制保存路径" FontSize="13" FontWeight="SemiBold" Foreground="#1E293B"/>
+                                            <Border Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="6" Padding="10,5" Margin="0,6,0,5" HorizontalAlignment="Left">
+                                                <TextBlock x:Name="TxtRecordPath" Text="C:\Users\Administrator\Downloads" FontSize="11.5" FontFamily="Consolas, Microsoft YaHei UI" Foreground="#334155" TextTrimming="CharacterEllipsis"/>
                                             </Border>
-                                            <TextBlock Text="屏幕录制完成后，视频文件 (MP4) 或动图 (GIF) 将自动保存至此目录" FontSize="11" Foreground="#64748B"/>
+                                            <TextBlock Text="屏幕录制完成后，视频文件 (MP4) 或动图 (GIF) 将自动保存至此目录" FontSize="11.5" Foreground="#64748B"/>
                                         </StackPanel>
                                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                                             <Button Content="更改目录..." Style="{StaticResource AccentBtnStyle}" Margin="0,0,8,0" Click="BtnChangeRecordPath_Click"/>
@@ -678,16 +916,16 @@
                                         </StackPanel>
                                     </Grid>
 
-                                    <Separator Background="#F1F5F9" Margin="0,0,0,12"/>
+                                    <Separator Background="#F1F5F9" Margin="0,0,0,14"/>
 
                                     <!-- 录音保存路径 -->
                                     <Grid>
-                                        <StackPanel VerticalAlignment="Center" Margin="0,0,150,0">
-                                            <TextBlock Text="🎙️  声音录制保存路径" FontSize="13" FontWeight="SemiBold" Foreground="#1E293B"/>
-                                            <Border Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="5" Padding="8,4" Margin="0,5,0,4" HorizontalAlignment="Left">
-                                                <TextBlock x:Name="TxtAudioPath" Text="C:\Users\Administrator\Downloads" FontSize="11.5" FontFamily="Consolas, Microsoft YaHei" Foreground="#0F172A" TextTrimming="CharacterEllipsis"/>
+                                        <StackPanel VerticalAlignment="Center" Margin="0,0,160,0">
+                                            <TextBlock Text="声音录制保存路径" FontSize="13" FontWeight="SemiBold" Foreground="#1E293B"/>
+                                            <Border Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="6" Padding="10,5" Margin="0,6,0,5" HorizontalAlignment="Left">
+                                                <TextBlock x:Name="TxtAudioPath" Text="C:\Users\Administrator\Downloads" FontSize="11.5" FontFamily="Consolas, Microsoft YaHei UI" Foreground="#334155" TextTrimming="CharacterEllipsis"/>
                                             </Border>
-                                            <TextBlock Text="麦克风录音结束后，音频文件 (WAV) 将自动保存至此目录" FontSize="11" Foreground="#64748B"/>
+                                            <TextBlock Text="麦克风录音结束后，音频文件 (WAV) 将自动保存至此目录" FontSize="11.5" Foreground="#64748B"/>
                                         </StackPanel>
                                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                                             <Button Content="更改目录..." Style="{StaticResource AccentBtnStyle}" Margin="0,0,8,0" Click="BtnChangeAudioPath_Click"/>
@@ -700,13 +938,18 @@
                             <!-- 卡片 4: 文本识别 (OCR) 与翻译平台 (多引擎可配置与信息保留，参照设计图) -->
                             <Border x:Name="CardAi" Style="{StaticResource CardBorderStyle}">
                                 <StackPanel>
-                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
-                                        <Border Background="#F5F3FF" CornerRadius="8" Width="34" Height="34" Margin="0,0,12,0">
-                                            <TextBlock Text="🌐" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
+                                        <Border Background="#F5F3FF" BorderBrush="#DDD6FE" BorderThickness="1" CornerRadius="9" Width="36" Height="36" Margin="0,0,12,0">
+                                            <Viewbox Width="18" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                <Canvas Width="24" Height="24">
+                                                    <Path Data="M 12,2 A 10,10 0 1 0 12,22 A 10,10 0 1 0 12,2 Z M 2,12 L 22,12 M 12,2 A 15.3,15.3 0 0 1 16,12 A 15.3,15.3 0 0 1 12,22 A 15.3,15.3 0 0 1 8,12 A 15.3,15.3 0 0 1 12,2 Z"
+                                                          Stroke="#7C3AED" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                                                </Canvas>
+                                            </Viewbox>
                                         </Border>
                                         <StackPanel VerticalAlignment="Center">
-                                            <TextBlock Text="机器翻译与文字识别 (OCR) 服务配置" FontSize="14.5" FontWeight="Bold" Foreground="#0F172A"/>
-                                            <TextBlock Text="支持多平台翻译与 OCR 引擎自由切换，独立配置各平台 API 凭证并持久保留" FontSize="11.5" Foreground="#64748B" Margin="0,2,0,0"/>
+                                            <TextBlock Text="机器翻译与文字识别 (OCR) 服务配置" FontSize="15" FontWeight="SemiBold" Foreground="#0F172A"/>
+                                            <TextBlock Text="支持多平台翻译与 OCR 引擎自由切换，独立配置各平台 API 凭证并持久保留" FontSize="12" Foreground="#64748B" Margin="0,2,0,0"/>
                                         </StackPanel>
                                     </StackPanel>
                                     <Separator Background="#F1F5F9" Margin="0,0,0,12"/>
@@ -814,7 +1057,9 @@
                                                                 </Grid.ColumnDefinitions>
                                                                 <CheckBox x:Name="ChkTransOpenAI" IsHitTestVisible="False" VerticalAlignment="Center" Margin="0,0,8,0"/>
                                                                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                                                    <TextBlock Text="🤖" FontSize="12" Margin="0,0,6,0"/>
+                                                                    <Border Width="18" Height="18" Background="#10B981" CornerRadius="4" Margin="0,0,6,0">
+                                                                        <TextBlock Text="AI" FontWeight="Bold" FontSize="9.5" Foreground="#FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                                    </Border>
                                                                     <TextBlock x:Name="TxtTitleTransOpenAI" Text="OpenAI 翻译" FontSize="12.5" FontWeight="SemiBold" Foreground="#1E293B" VerticalAlignment="Center"/>
                                                                 </StackPanel>
                                                                 <Border Grid.Column="2" Background="#0284C7" CornerRadius="4" Padding="6,1.5" VerticalAlignment="Center">
@@ -1008,7 +1253,9 @@
                                                                 </Grid.ColumnDefinitions>
                                                                 <CheckBox x:Name="ChkOcrSystem" IsHitTestVisible="False" IsChecked="True" VerticalAlignment="Center" Margin="0,0,8,0"/>
                                                                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                                                    <TextBlock Text="💻" FontSize="12.5" Margin="0,0,6,0"/>
+                                                                    <Border Width="18" Height="18" Background="#0284C7" CornerRadius="4" Margin="0,0,6,0">
+                                                                        <TextBlock Text="W" FontWeight="Bold" FontSize="10" Foreground="#FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                                    </Border>
                                                                     <TextBlock x:Name="TxtTitleOcrSystem" Text="Windows 原生" FontSize="12.5" FontWeight="SemiBold" Foreground="#FFFFFF" VerticalAlignment="Center"/>
                                                                 </StackPanel>
                                                                 <Border Grid.Column="2" Background="#22C55E" CornerRadius="4" Padding="6,1.5" VerticalAlignment="Center">
@@ -1027,7 +1274,9 @@
                                                                 </Grid.ColumnDefinitions>
                                                                 <CheckBox x:Name="ChkOcrBaidu" IsHitTestVisible="False" VerticalAlignment="Center" Margin="0,0,8,0"/>
                                                                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                                                    <TextBlock Text="☁️" FontSize="12.5" Margin="0,0,6,0"/>
+                                                                    <Border Width="18" Height="18" Background="#2563EB" CornerRadius="4" Margin="0,0,6,0">
+                                                                        <TextBlock Text="百" FontWeight="Bold" FontSize="10" Foreground="#FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                                    </Border>
                                                                     <TextBlock x:Name="TxtTitleOcrBaidu" Text="百度智能云" FontSize="12.5" FontWeight="SemiBold" Foreground="#1E293B" VerticalAlignment="Center"/>
                                                                 </StackPanel>
                                                                 <Border Grid.Column="2" Background="#0284C7" CornerRadius="4" Padding="6,1.5" VerticalAlignment="Center">
@@ -1046,7 +1295,9 @@
                                                                 </Grid.ColumnDefinitions>
                                                                 <CheckBox x:Name="ChkOcrYoudao" IsHitTestVisible="False" VerticalAlignment="Center" Margin="0,0,8,0"/>
                                                                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                                                    <TextBlock Text="🔤" FontSize="12.5" Margin="0,0,6,0"/>
+                                                                    <Border Width="18" Height="18" Background="#E11D48" CornerRadius="4" Margin="0,0,6,0">
+                                                                        <TextBlock Text="道" FontWeight="Bold" FontSize="10" Foreground="#FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                                    </Border>
                                                                     <TextBlock x:Name="TxtTitleOcrYoudao" Text="有道智云 OCR" FontSize="12.5" FontWeight="SemiBold" Foreground="#1E293B" VerticalAlignment="Center"/>
                                                                 </StackPanel>
                                                                 <Border Grid.Column="2" Background="#0284C7" CornerRadius="4" Padding="6,1.5" VerticalAlignment="Center">
@@ -1155,13 +1406,18 @@
                             <!-- 卡片 5: 全局快捷键配置 -->
                             <Border x:Name="CardHotkeys" Style="{StaticResource CardBorderStyle}">
                                 <StackPanel>
-                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
-                                        <Border Background="#FFFBEB" CornerRadius="8" Width="34" Height="34" Margin="0,0,12,0">
-                                            <TextBlock Text="⌨️" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
+                                        <Border Background="#FFFBEB" BorderBrush="#FDE68A" BorderThickness="1" CornerRadius="9" Width="36" Height="36" Margin="0,0,12,0">
+                                            <Viewbox Width="18" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                <Canvas Width="24" Height="24">
+                                                    <Path Data="M 4,6 L 20,6 A 2,2 0 0 1 22,8 L 22,16 A 2,2 0 0 1 20,18 L 4,18 A 2,2 0 0 1 2,16 L 2,8 A 2,2 0 0 1 4,6 Z M 6,10 L 6.01,10 M 10,10 L 10.01,10 M 14,10 L 14.01,10 M 18,10 L 18.01,10 M 8,14 L 16,14"
+                                                          Stroke="#D97706" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                                                </Canvas>
+                                            </Viewbox>
                                         </Border>
                                         <StackPanel VerticalAlignment="Center">
-                                            <TextBlock Text="全局快捷键" FontSize="14.5" FontWeight="Bold" Foreground="#0F172A"/>
-                                            <TextBlock Text="自定义全部 15 项核心截图、改图、录屏与翻译热键" FontSize="11.5" Foreground="#64748B" Margin="0,2,0,0"/>
+                                            <TextBlock Text="全局快捷键" FontSize="15" FontWeight="SemiBold" Foreground="#0F172A"/>
+                                            <TextBlock Text="自定义全部 13 项核心截图、改图、录屏与翻译热键" FontSize="12" Foreground="#64748B" Margin="0,2,0,0"/>
                                         </StackPanel>
                                     </StackPanel>
                                     <Separator Background="#F1F5F9" Margin="0,0,0,10"/>
@@ -1329,7 +1585,7 @@
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                             <Image Source="pack://application:,,,/Resources/icon.png" Width="48" Height="48" RenderOptions.BitmapScalingMode="HighQuality" Margin="0,0,14,0"/>
                                             <StackPanel VerticalAlignment="Center">
-                                                <TextBlock Text="ShotX for Windows  v1.9.39" FontSize="16" FontWeight="Bold" Foreground="#0F172A"/>
+                                                <TextBlock Text="ShotX for Windows  v1.9.40" FontSize="16" FontWeight="Bold" Foreground="#0F172A"/>
                                                 <TextBlock Text="开发者: @muzi86754781  ·  github.com/muzi86754781/shotx  ·  QQ: 285351298" FontSize="11.5" Foreground="#64748B" Margin="0,4,0,0"/>
                                             </StackPanel>
                                         </StackPanel>
