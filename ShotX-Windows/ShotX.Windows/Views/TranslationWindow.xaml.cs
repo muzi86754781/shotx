@@ -1,11 +1,13 @@
 using System;
 using System.Net.Http;
+using System.Runtime.InteropServices;
 using System.Speech.Synthesis;
 using System.Text.Json;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Threading;
 using ShotX.Windows.Core;
 using Application = System.Windows.Application;
@@ -17,11 +19,21 @@ namespace ShotX.Windows.Views;
 
 public partial class TranslationWindow : Window
 {
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+    private static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
+    private static readonly IntPtr HWND_NOTOPMOST = new IntPtr(-2);
+    private const uint SWP_NOMOVE = 0x0002;
+    private const uint SWP_NOSIZE = 0x0001;
+    private const uint SWP_NOACTIVATE = 0x0010;
+
     private static readonly HttpClient _httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
     private readonly DispatcherTimer _debounceTimer;
     private CancellationTokenSource? _cts;
     private SpeechSynthesizer? _synth;
     private bool _isReady = false;
+    private bool _isPinned = true;
 
     public TranslationWindow()
     {
@@ -36,6 +48,7 @@ public partial class TranslationWindow : Window
         _isReady = true;
         Loaded += (_, _) =>
         {
+            ApplyPinState();
             UpdateActiveEngineBadge();
             TxtSource?.Focus();
             if (!string.IsNullOrWhiteSpace(TxtSource?.Text))
@@ -134,25 +147,47 @@ public partial class TranslationWindow : Window
         }
     }
 
-    private void BtnPin_Click(object sender, RoutedEventArgs e)
+    private void ApplyPinState()
     {
-        Topmost = !Topmost;
+        Topmost = _isPinned;
+        try
+        {
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd != IntPtr.Zero)
+            {
+                SetWindowPos(
+                    hwnd,
+                    _isPinned ? HWND_TOPMOST : HWND_NOTOPMOST,
+                    0, 0, 0, 0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+        }
+        catch { }
+
         if (PinPath != null)
         {
-            PinPath.Stroke = Topmost
+            PinPath.Stroke = _isPinned
                 ? new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0, 103, 192))
                 : new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(100, 116, 139));
-            PinPath.Fill = Topmost
+            PinPath.Fill = _isPinned
                 ? new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(191, 219, 254))
                 : System.Windows.Media.Brushes.Transparent;
         }
         if (BtnPin != null)
         {
-            BtnPin.Background = Topmost
+            BtnPin.Background = _isPinned
                 ? new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(224, 242, 254))
                 : System.Windows.Media.Brushes.Transparent;
-            BtnPin.ToolTip = Topmost ? "已固定在最前（点击取消）" : "固定在最前";
+            BtnPin.ToolTip = _isPinned ? "已固定在最前（点击取消）" : "未固定（点击置顶）";
         }
+    }
+
+    private void BtnPin_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        _isPinned = !_isPinned;
+        ApplyPinState();
+        ModernToast.ShowInfo(_isPinned ? "翻译窗口已置顶" : "已取消窗口置顶");
     }
 
     private void BtnHistory_Click(object sender, RoutedEventArgs e)

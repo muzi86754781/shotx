@@ -14,7 +14,16 @@ namespace ShotX.Windows.Core;
 /// </summary>
 public static class AiTranslationService
 {
-    private static readonly HttpClient _http = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
+    private static readonly HttpClient _http = CreateHttpClient();
+
+    private static HttpClient CreateHttpClient()
+    {
+        var client = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
+        client.DefaultRequestHeaders.TryAddWithoutValidation(
+            "User-Agent",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
+        return client;
+    }
 
     public static async Task<string> TranslateAsync(string text, string sl, string tl, CancellationToken ct = default)
     {
@@ -68,25 +77,89 @@ public static class AiTranslationService
 
     public static async Task<string> TranslateBuiltInAsync(string text, string sl, string tl, CancellationToken ct = default)
     {
-        string url = $"https://translate.googleapis.com/translate_a/single?client=gtx&sl={sl}&tl={tl}&dt=t&q={Uri.EscapeDataString(text)}";
-        var resp = await _http.GetAsync(url, ct);
-        if (!resp.IsSuccessStatusCode) return string.Empty;
+        string encoded = Uri.EscapeDataString(text);
 
-        string json = await resp.Content.ReadAsStringAsync(ct);
+        // 1. 优先使用 Google Translate dict-chrome-ex 通道（抗 429 限流能力强于 gtx），失败后回退 gtx
+        string[] googleClients = { "dict-chrome-ex", "gtx" };
+        foreach (string client in googleClients)
+        {
+            try
+            {
+                string url = $"https://translate.googleapis.com/translate_a/single?client={client}&sl={sl}&tl={tl}&dt=t&q={encoded}";
+                using var resp = await _http.GetAsync(url, ct);
+                if (!resp.IsSuccessStatusCode) continue;
+
+                string json = await resp.Content.ReadAsStringAsync(ct);
+                string parsed = ParseGoogleSingleJson(json);
+                if (!string.IsNullOrWhiteSpace(parsed)) return parsed;
+            }
+            catch (OperationCanceledException) { throw; }
+            catch { }
+        }
+
+        // 2. 兜底使用 MyMemory 免费翻译通道（无需代理、无需密钥）
+        try
+        {
+            string srcLang = sl;
+            if (string.IsNullOrWhiteSpace(srcLang) || srcLang.Equals("auto", StringComparison.OrdinalIgnoreCase))
+            {
+                bool hasCjk = false;
+                foreach (char c in text)
+                {
+                    if ((c >= 0x4e00 && c <= 0x9fff) || (c >= 0x3400 && c <= 0x4dbf))
+                    {
+                        hasCjk = true;
+                        break;
+                    }
+                }
+                srcLang = hasCjk ? "zh-CN" : "en";
+            }
+            string tgtLang = string.IsNullOrWhiteSpace(tl) || tl.Equals("auto", StringComparison.OrdinalIgnoreCase)
+                ? (srcLang.StartsWith("zh", StringComparison.OrdinalIgnoreCase) ? "en" : "zh-CN")
+                : tl;
+
+            string mmUrl = $"https://api.mymemory.translated.net/get?q={encoded}&langpair={Uri.EscapeDataString(srcLang + "|" + tgtLang)}";
+            using var resp = await _http.GetAsync(mmUrl, ct);
+            if (resp.IsSuccessStatusCode)
+            {
+                string json = await resp.Content.ReadAsStringAsync(ct);
+                using var doc = JsonDocument.Parse(json);
+                if (doc.RootElement.TryGetProperty("responseData", out var resData) &&
+                    resData.TryGetProperty("translatedText", out var transEl))
+                {
+                    string? result = transEl.GetString();
+                    if (!string.IsNullOrWhiteSpace(result))
+                    {
+                        return result.Trim();
+                    }
+                }
+            }
+        }
+        catch (OperationCanceledException) { throw; }
+        catch { }
+
+        return string.Empty;
+    }
+
+    private static string ParseGoogleSingleJson(string json)
+    {
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
         if (root.ValueKind == JsonValueKind.Array && root.GetArrayLength() > 0)
         {
             var sentences = root[0];
-            var sb = new StringBuilder();
-            foreach (var s in sentences.EnumerateArray())
+            if (sentences.ValueKind == JsonValueKind.Array)
             {
-                if (s.ValueKind == JsonValueKind.Array && s.GetArrayLength() > 0)
+                var sb = new StringBuilder();
+                foreach (var s in sentences.EnumerateArray())
                 {
-                    sb.Append(s[0].GetString());
+                    if (s.ValueKind == JsonValueKind.Array && s.GetArrayLength() > 0 && s[0].ValueKind == JsonValueKind.String)
+                    {
+                        sb.Append(s[0].GetString());
+                    }
                 }
+                return sb.ToString();
             }
-            return sb.ToString();
         }
         return string.Empty;
     }
