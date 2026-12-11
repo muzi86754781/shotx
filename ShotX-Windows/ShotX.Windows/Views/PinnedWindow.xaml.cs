@@ -55,7 +55,7 @@ public partial class PinnedWindow : Window
 
     private void MenuCopy_Click(object sender, RoutedEventArgs e)
     {
-        System.Windows.Clipboard.SetImage(ScreenCapture.ToBitmapSource(_bitmap));
+        ScreenCapture.CopyBitmapToClipboard(_bitmap);
     }
 
     private void MenuSave_Click(object sender, RoutedEventArgs e)

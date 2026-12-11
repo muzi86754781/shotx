@@ -107,8 +107,8 @@ public partial class HistoryWindow : Window
             {
                 try
                 {
-                    var bi = new BitmapImage(new Uri(item.FilePath));
-                    Clipboard.SetImage(bi);
+                    using var bmp = new System.Drawing.Bitmap(item.FilePath);
+                    ScreenCapture.CopyBitmapToClipboard(bmp);
                     ModernToast.ShowSuccess("图片已成功复制到剪贴板");
                 }
                 catch (Exception ex)

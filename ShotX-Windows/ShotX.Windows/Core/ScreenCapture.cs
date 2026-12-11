@@ -1,11 +1,14 @@
 using System;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Forms;
-using System.Windows.Interop;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using PixelFormat = System.Drawing.Imaging.PixelFormat;
 
 namespace ShotX.Windows.Core;
 
@@ -13,9 +16,6 @@ public static class ScreenCapture
 {
     [DllImport("gdi32.dll")]
     private static extern bool BitBlt(IntPtr hdcDest, int nXDest, int nYDest, int nWidth, int nHeight, IntPtr hdcSrc, int nXSrc, int nYSrc, int dwRop);
-
-    [DllImport("gdi32.dll")]
-    private static extern bool DeleteObject(IntPtr hObject);
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetDesktopWindow();
@@ -83,12 +83,14 @@ public static class ScreenCapture
 
     /// <summary>
     /// 截取指定物理像素矩形区域（例如当前鼠标所在显示器的全屏区域）
+    /// 使用 Format32bppRgb 避免 BitBlt 从桌面 DC 复制像素时残留无效 Alpha=0 字节，
+    /// 防止纯黑/极暗像素被误判为透明而在白底上出现白点。
     /// </summary>
     public static Bitmap CaptureScreen(Rectangle screenBounds)
     {
         int w = Math.Max(1, screenBounds.Width);
         int h = Math.Max(1, screenBounds.Height);
-        var bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+        var bmp = new Bitmap(w, h, PixelFormat.Format32bppRgb);
 
         using (var g = Graphics.FromImage(bmp))
         {
@@ -123,37 +125,76 @@ public static class ScreenCapture
         var targetRect = Rectangle.Intersect(new Rectangle(0, 0, src.Width, src.Height), rect);
         if (targetRect.Width <= 0 || targetRect.Height <= 0)
         {
-            return new Bitmap(1, 1);
+            return new Bitmap(1, 1, PixelFormat.Format32bppRgb);
         }
 
-        var cropped = new Bitmap(targetRect.Width, targetRect.Height, PixelFormat.Format32bppArgb);
+        var targetFormat = src.PixelFormat == PixelFormat.Format32bppRgb || src.PixelFormat == PixelFormat.Format24bppRgb
+            ? PixelFormat.Format32bppRgb
+            : PixelFormat.Format32bppArgb;
+
+        var cropped = new Bitmap(targetRect.Width, targetRect.Height, targetFormat);
         using (var g = Graphics.FromImage(cropped))
         {
+            g.CompositingMode = CompositingMode.SourceCopy;
             g.DrawImage(src, new Rectangle(0, 0, targetRect.Width, targetRect.Height), targetRect, GraphicsUnit.Pixel);
         }
         return cropped;
     }
 
     /// <summary>
-    /// 将 GDI+ Bitmap 高性能转换为 WPF 可呈现的 BitmapSource
+    /// 将 GDI+ Bitmap 无损转换为 WPF 可呈现的 BitmapSource。
+    /// 直接通过 LockBits 拷贝像素，避免 Bitmap.GetHbitmap() 导致的 Alpha 通道失真与浅灰底色污染。
     /// </summary>
     public static BitmapSource ToBitmapSource(Bitmap bitmap)
     {
-        var hBitmap = bitmap.GetHbitmap();
+        bool isOpaqueRgb = bitmap.PixelFormat == PixelFormat.Format32bppRgb
+            || bitmap.PixelFormat == PixelFormat.Format24bppRgb;
+
+        var lockFormat = isOpaqueRgb ? PixelFormat.Format32bppRgb : PixelFormat.Format32bppArgb;
+        var wpfFormat = isOpaqueRgb ? PixelFormats.Bgr32 : PixelFormats.Bgra32;
+
+        var rect = new Rectangle(0, 0, bitmap.Width, bitmap.Height);
+        var data = bitmap.LockBits(rect, ImageLockMode.ReadOnly, lockFormat);
         try
         {
-            var source = Imaging.CreateBitmapSourceFromHBitmap(
-                hBitmap,
-                IntPtr.Zero,
-                Int32Rect.Empty,
-                BitmapSizeOptions.FromEmptyOptions()
+            double dpiX = bitmap.HorizontalResolution > 0 ? bitmap.HorizontalResolution : 96.0;
+            double dpiY = bitmap.VerticalResolution > 0 ? bitmap.VerticalResolution : 96.0;
+            int bufferSize = Math.Abs(data.Stride) * bitmap.Height;
+
+            var source = BitmapSource.Create(
+                bitmap.Width,
+                bitmap.Height,
+                dpiX,
+                dpiY,
+                wpfFormat,
+                null,
+                data.Scan0,
+                bufferSize,
+                data.Stride
             );
             source.Freeze();
             return source;
         }
         finally
         {
-            DeleteObject(hBitmap);
+            bitmap.UnlockBits(data);
         }
+    }
+
+    /// <summary>
+    /// 将位图同时以 PNG 流和标准 Bitmap 格式写入剪贴板。
+    /// 现代应用（浏览器、Electron、微信等）优先读取 PNG，避免 Windows CF_BITMAP/CF_DIBV5
+    /// 转换时将纯黑像素误判为 Alpha=0 透明像素（白点），同时完整保留圆角和阴影透明通道。
+    /// </summary>
+    public static void CopyBitmapToClipboard(Bitmap bitmap)
+    {
+        using var pngStream = new MemoryStream();
+        bitmap.Save(pngStream, ImageFormat.Png);
+        pngStream.Position = 0;
+
+        var dataObject = new System.Windows.DataObject();
+        dataObject.SetData("PNG", pngStream, false);
+        dataObject.SetImage(ToBitmapSource(bitmap));
+        System.Windows.Clipboard.SetDataObject(dataObject, true);
     }
 }

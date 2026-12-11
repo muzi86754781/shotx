@@ -3351,6 +3351,21 @@ public partial class OverlayWindow : Window
 
         if (!includeShadow)
         {
+            if (effectiveRadiusPx <= 0.5f)
+            {
+                var opaque = new Bitmap(source.Width, source.Height, PixelFormat.Format32bppRgb);
+                using (var g = Graphics.FromImage(opaque))
+                {
+                    g.CompositingMode = CompositingMode.SourceCopy;
+                    g.DrawImage(
+                        source,
+                        new System.Drawing.Rectangle(0, 0, source.Width, source.Height),
+                        new System.Drawing.Rectangle(0, 0, source.Width, source.Height),
+                        GraphicsUnit.Pixel);
+                }
+                return opaque;
+            }
+
             var result = new Bitmap(source.Width, source.Height, PixelFormat.Format32bppArgb);
             using (var g = Graphics.FromImage(result))
             {
@@ -3360,12 +3375,8 @@ public partial class OverlayWindow : Window
                 g.CompositingQuality = CompositingQuality.HighQuality;
                 g.PixelOffsetMode = PixelOffsetMode.HighQuality;
 
-                if (effectiveRadiusPx > 0.5f)
-                {
-                    using var clipPath = CreateRoundedRectPath(0, 0, source.Width, source.Height, effectiveRadiusPx);
-                    g.SetClip(clipPath);
-                }
-
+                using var clipPath = CreateRoundedRectPath(0, 0, source.Width, source.Height, effectiveRadiusPx);
+                g.SetClip(clipPath);
                 g.DrawImage(source, 0, 0, source.Width, source.Height);
             }
             return result;
@@ -3700,7 +3711,7 @@ public partial class OverlayWindow : Window
         var finalImage = GenerateFinalComposite();
         try
         {
-            System.Windows.Clipboard.SetImage(ScreenCapture.ToBitmapSource(finalImage));
+            ScreenCapture.CopyBitmapToClipboard(finalImage);
         }
         catch { }
         try
@@ -3721,7 +3732,7 @@ public partial class OverlayWindow : Window
         var finalImage = GenerateFinalComposite();
         try
         {
-            System.Windows.Clipboard.SetImage(ScreenCapture.ToBitmapSource(finalImage));
+            ScreenCapture.CopyBitmapToClipboard(finalImage);
         }
         catch { }
         try
