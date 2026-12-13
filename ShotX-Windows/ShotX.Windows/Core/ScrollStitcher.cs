@@ -23,6 +23,15 @@ public sealed class ScrollStitcher
     private int _knownBottomFixedH;      // 最近一次有效滚动观测到的底部固定栏高度
     private int[]? _knownActiveCols;     // 最近一次有效滚动观测到的活跃内容列（剔除静止侧栏与滚动条）
 
+    // 跨帧悬浮按钮/浮层（如“回到底部 ↓”圆形按钮）检测与逐行脏区追踪
+    private const int OverlayBlockSize = 4;
+    private int _overlayGridW;
+    private int _overlayGridH;
+    private byte[]? _viewportOverlayMask; // 视口内每个 4x4 块的悬浮浮层置信 TTL (0=干净, >0=悬浮遮挡区)
+    private byte[]? _longDirtyMask;       // 长图逐行位图掩码（每 4px 列 1 bit），记录被悬浮层遮挡过的历史区域
+    private int _longDirtyMaskRowBytes;
+    private int _longDirtyMaskHeight;
+
     public const int MaxHeightLimit = 32000;
     private const int MinStitchDy = 6;
 
@@ -87,6 +96,12 @@ public sealed class ScrollStitcher
             _knownTopFixedH = 0;
             _knownBottomFixedH = 0;
             _knownActiveCols = null;
+            _overlayGridW = 0;
+            _overlayGridH = 0;
+            _viewportOverlayMask = null;
+            _longDirtyMask = null;
+            _longDirtyMaskRowBytes = 0;
+            _longDirtyMaskHeight = 0;
             SliceCount = 0;
             LastAddedHeight = 0;
         }
@@ -106,9 +121,50 @@ public sealed class ScrollStitcher
             _knownTopFixedH = 0;
             _knownBottomFixedH = 0;
             _knownActiveCols = null;
+            InitOverlayMasks(initialBitmap.Width, initialBitmap.Height);
             SliceCount = 1;
             LastAddedHeight = 0;
         }
+    }
+
+    private void InitOverlayMasks(int w, int h)
+    {
+        _overlayGridW = (w + OverlayBlockSize - 1) / OverlayBlockSize;
+        _overlayGridH = (h + OverlayBlockSize - 1) / OverlayBlockSize;
+        _viewportOverlayMask = new byte[_overlayGridW * _overlayGridH];
+        _longDirtyMaskRowBytes = (_overlayGridW + 7) / 8;
+        _longDirtyMaskHeight = h;
+        _longDirtyMask = new byte[_longDirtyMaskRowBytes * _longDirtyMaskHeight];
+    }
+
+    private void ResizeLongDirtyMask(int keepOldH, int newTotalH)
+    {
+        if (_longDirtyMask == null || _longDirtyMaskRowBytes <= 0) return;
+        var next = new byte[_longDirtyMaskRowBytes * newTotalH];
+        int copyRows = Math.Min(keepOldH, Math.Min(_longDirtyMaskHeight, newTotalH));
+        if (copyRows > 0)
+        {
+            Buffer.BlockCopy(_longDirtyMask, 0, next, 0, copyRows * _longDirtyMaskRowBytes);
+        }
+        _longDirtyMask = next;
+        _longDirtyMaskHeight = newTotalH;
+    }
+
+    private bool IsLongDirty(int bx, int longY)
+    {
+        if (_longDirtyMask == null || longY < 0 || longY >= _longDirtyMaskHeight || bx < 0 || bx >= _overlayGridW)
+            return false;
+        return (_longDirtyMask[longY * _longDirtyMaskRowBytes + (bx >> 3)] & (1 << (bx & 7))) != 0;
+    }
+
+    private void SetLongDirty(int bx, int longY, bool dirty)
+    {
+        if (_longDirtyMask == null || longY < 0 || longY >= _longDirtyMaskHeight || bx < 0 || bx >= _overlayGridW)
+            return;
+        int byteIdx = longY * _longDirtyMaskRowBytes + (bx >> 3);
+        byte bit = (byte)(1 << (bx & 7));
+        if (dirty) _longDirtyMask[byteIdx] |= bit;
+        else _longDirtyMask[byteIdx] &= (byte)~bit;
     }
 
     /// <summary>
@@ -211,8 +267,8 @@ public sealed class ScrollStitcher
 
                 if (hasStepMatch)
                 {
-                    _knownTopFixedH = Math.Min(stepMatch.TopFixedH, (int)(freshH * 0.24));
-                    _knownBottomFixedH = Math.Min(stepMatch.BottomFixedH, (int)(freshH * 0.24));
+                    _knownTopFixedH = Math.Min(stepMatch.TopFixedH, (int)(freshH * 0.26));
+                    _knownBottomFixedH = Math.Min(stepMatch.BottomFixedH, (int)(freshH * 0.30));
                     if (stepMatch.ActiveColByteOffsets != null && stepMatch.ActiveColByteOffsets.Length >= 12)
                     {
                         _knownActiveCols = stepMatch.ActiveColByteOffsets;
@@ -322,8 +378,8 @@ public sealed class ScrollStitcher
 
             // 3. 确认向下有效扩展 dy 像素，按接缝精确对齐拼接到底部
             int dy = wmMatch.SignedDy;
-            int topFixedH = Math.Min(wmMatch.TopFixedH, (int)(lastH * 0.24));
-            int bottomFixedH = Math.Min(wmMatch.BottomFixedH, (int)(lastH * 0.24));
+            int topFixedH = Math.Min(wmMatch.TopFixedH, (int)(lastH * 0.26));
+            int bottomFixedH = Math.Min(wmMatch.BottomFixedH, (int)(lastH * 0.30));
             int seamY = Math.Max(topFixedH + dy + 4, Math.Min(lastH - 4, lastH - bottomFixedH));
 
             int oldLongH = _stitchedLongBitmap.Height;
@@ -344,7 +400,7 @@ public sealed class ScrollStitcher
                 return (false, true, 0);
             }
 
-            var newLong = new Bitmap(lastW, newTotalH, PixelFormat.Format32bppArgb);
+            var newLong = new Bitmap(lastW, newTotalH, PixelFormat.Format32bppRgb);
 
             using (var g = Graphics.FromImage(newLong))
             {
@@ -369,10 +425,16 @@ public sealed class ScrollStitcher
                 );
             }
 
-            // 4. 仅在极高置信度匹配下执行静止悬浮弹窗像素自愈，避免误伤普通表格文字
-            if (wmMatch.BestDownScore <= 6.0 && wmMatch.BestDownInlier >= 0.78)
+            // 4. 跨帧检测静止悬浮按钮/浮层（如“回到底部 ↓”）并用无遮挡帧精准自愈擦除
+            if (_viewportOverlayMask == null || _overlayGridW != (lastW + OverlayBlockSize - 1) / OverlayBlockSize || _overlayGridH != (lastH + OverlayBlockSize - 1) / OverlayBlockSize)
             {
-                HealStationaryPopupsInOverlap(newLong, _lastStitchedBitmap, freshBitmap, dy, topFixedH, seamY, oldLongH);
+                InitOverlayMasks(lastW, oldLongH);
+            }
+            ResizeLongDirtyMask(keepOldH, newTotalH);
+
+            if (wmMatch.BestDownScore <= 11.5 && wmMatch.BestDownInlier >= 0.58)
+            {
+                DetectAndHealFloatingOverlays(newLong, _lastStitchedBitmap, freshBitmap, dy, topFixedH, seamY, oldLongH, newTotalH);
             }
 
             _stitchedLongBitmap.Dispose();
@@ -628,26 +690,101 @@ public sealed class ScrollStitcher
         return n > 0 ? errSum / (double)(n * 3) : 999.0;
     }
 
-    private static void HealStationaryPopupsInOverlap(
+    /// <summary>
+    /// 对紧凑型悬浮控件（如圆形“回到底部 ↓”按钮、悬停气泡）的检测掩码做连通域外接矩形闭洞填充，
+    /// 避免小步滚动时白底按钮内部与自身重叠留出空洞。
+    /// </summary>
+    private static void FillCompactComponentBoxes(bool[] mask, int gridW, int minBy, int maxBy)
+    {
+        var visited = new bool[mask.Length];
+        var q = new Queue<int>();
+
+        for (int by = minBy; by <= maxBy; by++)
+        {
+            for (int bx = 0; bx < gridW; bx++)
+            {
+                int start = by * gridW + bx;
+                if (!mask[start] || visited[start]) continue;
+
+                int minX = bx, maxX = bx, minY = by, maxY = by;
+                visited[start] = true;
+                q.Enqueue(start);
+
+                while (q.Count > 0)
+                {
+                    int cur = q.Dequeue();
+                    int cx = cur % gridW;
+                    int cy = cur / gridW;
+                    if (cx < minX) minX = cx;
+                    if (cx > maxX) maxX = cx;
+                    if (cy < minY) minY = cy;
+                    if (cy > maxY) maxY = cy;
+
+                    for (int dy = -1; dy <= 1; dy++)
+                    {
+                        int ny = cy + dy;
+                        if (ny < minBy || ny > maxBy) continue;
+                        for (int dx = -1; dx <= 1; dx++)
+                        {
+                            int nx = cx + dx;
+                            if (nx < 0 || nx >= gridW) continue;
+                            int ni = ny * gridW + nx;
+                            if (mask[ni] && !visited[ni])
+                            {
+                                visited[ni] = true;
+                                q.Enqueue(ni);
+                            }
+                        }
+                    }
+                }
+
+                int bw = maxX - minX + 1;
+                int bh = maxY - minY + 1;
+                if (bw <= 48 && bh <= 48)
+                {
+                    for (int fy = minY; fy <= maxY; fy++)
+                    {
+                        int rowOff = fy * gridW;
+                        for (int fx = minX; fx <= maxX; fx++)
+                        {
+                            mask[rowOff + fx] = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// 跨帧检测静止悬浮控件（如聊天窗口“回到底部 ↓”圆形按钮、悬浮工具条、回到顶部按钮等）与瞬时悬停气泡，
+    /// 通过逐行脏区位图记录遮挡位置，并在后续滚动将其移出遮挡区后立即用无遮挡帧精准自愈覆盖。
+    /// </summary>
+    private void DetectAndHealFloatingOverlays(
         Bitmap newLong,
         Bitmap lastBmp,
         Bitmap freshBmp,
         int dy,
         int topFixedH,
         int seamY,
-        int oldLongH)
+        int oldLongH,
+        int newTotalH)
     {
+        if (_viewportOverlayMask == null || _longDirtyMask == null) return;
+
         int w = lastBmp.Width;
         int h = lastBmp.Height;
-        int activeTop = Math.Max(6, topFixedH);
-        int activeBottom = Math.Min(h - 4, seamY);
+        int activeTop = Math.Max(4, topFixedH);
+        int activeBottom = Math.Min(h - 2, seamY);
+        if (activeBottom - activeTop < 12) return;
 
-        int overlapStart = activeTop;
-        int overlapEnd = activeBottom - dy;
-        if (overlapEnd - overlapStart < 12) return;
+        int gridW = _overlayGridW;
+        int gridH = _overlayGridH;
+        var rawStationary = new bool[gridW * gridH];
+        var rawTransient = new bool[gridW * gridH];
+        var blockStatDiff = new double[gridW * gridH];
 
         var rectFrame = new Rectangle(0, 0, w, h);
-        var rectLong = new Rectangle(0, 0, w, newLong.Height);
+        var rectLong = new Rectangle(0, 0, w, newTotalH);
 
         BitmapData? dataLong = null;
         BitmapData? dataLast = null;
@@ -655,9 +792,9 @@ public sealed class ScrollStitcher
 
         try
         {
-            dataLong = newLong.LockBits(rectLong, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
-            dataLast = lastBmp.LockBits(rectFrame, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-            dataFresh = freshBmp.LockBits(rectFrame, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            dataLong = newLong.LockBits(rectLong, ImageLockMode.ReadWrite, PixelFormat.Format32bppRgb);
+            dataLast = lastBmp.LockBits(rectFrame, ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+            dataFresh = freshBmp.LockBits(rectFrame, ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
 
             int strideLong = dataLong.Stride;
             int strideFrame = dataLast.Stride;
@@ -668,84 +805,285 @@ public sealed class ScrollStitcher
                 byte* ptrLast = (byte*)dataLast.Scan0;
                 byte* ptrFresh = (byte*)dataFresh.Scan0;
 
-                int blockW = 8;
-                int blockH = 4;
-                int longOffsetBase = oldLongH - h;
+                int minBy = activeTop / OverlayBlockSize;
+                int maxBy = Math.Min(gridH - 1, (activeBottom - 1) / OverlayBlockSize);
 
-                for (int y = overlapStart; y + blockH <= overlapEnd; y += blockH)
+                // 1. 逐 4x4 块检测当前帧对中的静止悬浮浮层（包含白底浅阴影按钮）与瞬时/消失浮层
+                for (int by = minBy; by <= maxBy; by++)
                 {
-                    int oldY = y + dy;
-                    int longY = longOffsetBase + oldY;
-                    if (longY < 0 || longY + blockH > oldLongH) continue;
+                    int y0 = by * OverlayBlockSize;
+                    int yEnd = Math.Min(activeBottom, y0 + OverlayBlockSize);
+                    int srcY0 = y0 - dy;
+                    bool canCompareScrolled = (srcY0 >= 1 && (yEnd - 1 - dy) + 1 < h);
+                    bool canCheckNextScroll = (yEnd - 1 + dy < h);
 
-                    for (int x = 4; x + blockW <= w - 4; x += blockW)
+                    for (int bx = 0; bx < gridW; bx++)
                     {
-                        int sumStationaryAtOld = 0;
-                        int sumMismatch = 0;
-                        int sumStationaryAtNew = 0;
-                        int sumNextScrollMatch = 0;
-                        bool canCheckNextScroll = (oldY + dy + blockH <= h);
+                        int x0 = bx * OverlayBlockSize;
+                        int xEnd = Math.Min(w, x0 + OverlayBlockSize);
+
+                        int statSum = 0;
+                        int scrollMismatchSum = 0;
+                        int nextScrollMatchSum = 0;
                         int count = 0;
 
-                        for (int by = 0; by < blockH; by += 2)
+                        for (int y = y0; y < yEnd; y++)
                         {
-                            byte* rowLastOld = ptrLast + (oldY + by) * strideFrame;
-                            byte* rowFreshOld = ptrFresh + (oldY + by) * strideFrame;
-                            byte* rowFreshNew = ptrFresh + (y + by) * strideFrame;
-                            byte* rowLastNew = ptrLast + (y + by) * strideFrame;
-                            byte* rowLastNext = canCheckNextScroll ? (ptrLast + (oldY + dy + by) * strideFrame) : null;
-
-                            for (int bx = 0; bx < blockW; bx += 2)
+                            byte* rLast = ptrLast + y * strideFrame;
+                            byte* rFreshSame = ptrFresh + y * strideFrame;
+                            byte* rFreshSc = null;
+                            byte* rFreshUp = null;
+                            byte* rFreshDn = null;
+                            if (canCompareScrolled)
                             {
-                                int off = (x + bx) * 4;
-                                int dStatOld = Math.Abs(rowLastOld[off] - rowFreshOld[off])
-                                             + Math.Abs(rowLastOld[off + 1] - rowFreshOld[off + 1])
-                                             + Math.Abs(rowLastOld[off + 2] - rowFreshOld[off + 2]);
+                                int fy = y - dy;
+                                rFreshSc = ptrFresh + fy * strideFrame;
+                                rFreshUp = ptrFresh + (fy - 1) * strideFrame;
+                                rFreshDn = ptrFresh + (fy + 1) * strideFrame;
+                            }
+                            byte* rLastNext = canCheckNextScroll ? (ptrLast + (y + dy) * strideFrame) : null;
 
-                                int dMismatch = Math.Abs(rowLastOld[off] - rowFreshNew[off])
-                                              + Math.Abs(rowLastOld[off + 1] - rowFreshNew[off + 1])
-                                              + Math.Abs(rowLastOld[off + 2] - rowFreshNew[off + 2]);
+                            for (int x = x0; x < xEnd; x++)
+                            {
+                                int off = x * 4;
+                                byte lb = rLast[off];
+                                byte lg = rLast[off + 1];
+                                byte lr = rLast[off + 2];
 
-                                int dStatNew = Math.Abs(rowLastNew[off] - rowFreshNew[off])
-                                             + Math.Abs(rowLastNew[off + 1] - rowFreshNew[off + 1])
-                                             + Math.Abs(rowLastNew[off + 2] - rowFreshNew[off + 2]);
+                                statSum += Math.Abs(lb - rFreshSame[off])
+                                         + Math.Abs(lg - rFreshSame[off + 1])
+                                         + Math.Abs(lr - rFreshSame[off + 2]);
 
-                                if (canCheckNextScroll && rowLastNext != null)
+                                if (canCompareScrolled)
                                 {
-                                    sumNextScrollMatch += Math.Abs(rowFreshOld[off] - rowLastNext[off])
-                                                        + Math.Abs(rowFreshOld[off + 1] - rowLastNext[off + 1])
-                                                        + Math.Abs(rowFreshOld[off + 2] - rowLastNext[off + 2]);
+                                    // ±1px 垂直亚像素容差，防止 DPI 缩放下的普通文字边缘误判
+                                    int dMin = Math.Abs(lb - rFreshSc[off])
+                                             + Math.Abs(lg - rFreshSc[off + 1])
+                                             + Math.Abs(lr - rFreshSc[off + 2]);
+                                    if (dMin > 12)
+                                    {
+                                        int dUp = Math.Abs(lb - rFreshUp[off])
+                                                + Math.Abs(lg - rFreshUp[off + 1])
+                                                + Math.Abs(lr - rFreshUp[off + 2]);
+                                        if (dUp < dMin) dMin = dUp;
+
+                                        int dDn = Math.Abs(lb - rFreshDn[off])
+                                                + Math.Abs(lg - rFreshDn[off + 1])
+                                                + Math.Abs(lr - rFreshDn[off + 2]);
+                                        if (dDn < dMin) dMin = dDn;
+                                    }
+                                    scrollMismatchSum += dMin;
                                 }
 
-                                sumStationaryAtOld += dStatOld;
-                                sumMismatch += dMismatch;
-                                sumStationaryAtNew += dStatNew;
+                                if (canCheckNextScroll && rLastNext != null)
+                                {
+                                    nextScrollMatchSum += Math.Abs(rFreshSame[off] - rLastNext[off])
+                                                        + Math.Abs(rFreshSame[off + 1] - rLastNext[off + 1])
+                                                        + Math.Abs(rFreshSame[off + 2] - rLastNext[off + 2]);
+                                }
                                 count++;
                             }
                         }
 
-                        double avgStatOld = sumStationaryAtOld / (double)(count * 3);
-                        double avgMismatch = sumMismatch / (double)(count * 3);
-                        double avgStatNew = sumStationaryAtNew / (double)(count * 3);
-                        double avgNextScroll = canCheckNextScroll ? (sumNextScrollMatch / (double)(count * 3)) : 999.0;
+                        if (count == 0) continue;
+                        int idx = by * gridW + bx;
+                        double avgStat = statSum / (double)(count * 3);
+                        blockStatDiff[idx] = avgStat;
+                        if (!canCompareScrolled) continue;
 
-                        bool isStationaryPopupAtOld = (avgStatOld < 5.0 && avgMismatch > 24.0 && avgStatNew > 12.0);
-                        bool isTransientTooltipAtOld = (canCheckNextScroll && avgNextScroll < 6.0 && avgMismatch > 24.0 && avgStatNew > 12.0);
+                        double avgMismatch = scrollMismatchSum / (double)(count * 3);
+                        double avgNextScroll = canCheckNextScroll ? (nextScrollMatchSum / (double)(count * 3)) : 999.0;
 
-                        if (isStationaryPopupAtOld || isTransientTooltipAtOld)
+                        if (avgStat <= 5.5 && avgMismatch >= 7.5)
                         {
-                            for (int by = 0; by < blockH; by++)
+                            rawStationary[idx] = true;
+                        }
+                        else if (avgMismatch >= 10.0 && ((canCheckNextScroll && avgNextScroll <= 5.5) || (!canCheckNextScroll && avgStat >= 6.5)))
+                        {
+                            rawTransient[idx] = true;
+                        }
+                    }
+                }
+
+                // 2. 孤立噪点剔除 + 2 块 (8px) 膨胀 + 紧凑控件外接矩形闭洞
+                var dilatedOverlay = new bool[gridW * gridH];
+                var dilatedTransient = new bool[gridW * gridH];
+                int detectedOverlayBlocks = 0;
+
+                for (int by = minBy; by <= maxBy; by++)
+                {
+                    for (int bx = 0; bx < gridW; bx++)
+                    {
+                        int idx = by * gridW + bx;
+                        if (rawStationary[idx])
+                        {
+                            int neighbors = 0;
+                            for (int ny = Math.Max(minBy, by - 1); ny <= Math.Min(maxBy, by + 1); ny++)
                             {
-                                byte* dstRow = ptrLong + (longY + by) * strideLong;
-                                byte* srcRow = ptrFresh + (y + by) * strideFrame;
-                                int startByte = x * 4;
-                                int byteCount = blockW * 4;
-                                for (int b = 0; b < byteCount; b++)
+                                for (int nx = Math.Max(0, bx - 1); nx <= Math.Min(gridW - 1, bx + 1); nx++)
                                 {
-                                    dstRow[startByte + b] = srcRow[startByte + b];
+                                    if ((nx != bx || ny != by) && rawStationary[ny * gridW + nx])
+                                    {
+                                        neighbors++;
+                                    }
+                                }
+                            }
+                            if (neighbors > 0)
+                            {
+                                detectedOverlayBlocks++;
+                                for (int dyB = -2; dyB <= 2; dyB++)
+                                {
+                                    int ty = by + dyB;
+                                    if (ty < minBy || ty > maxBy) continue;
+                                    for (int dxB = -2; dxB <= 2; dxB++)
+                                    {
+                                        int tx = bx + dxB;
+                                        if (tx < 0 || tx >= gridW) continue;
+                                        dilatedOverlay[ty * gridW + tx] = true;
+                                    }
                                 }
                             }
                         }
+
+                        if (rawTransient[idx])
+                        {
+                            int tNeighbors = 0;
+                            for (int ny = Math.Max(minBy, by - 1); ny <= Math.Min(maxBy, by + 1); ny++)
+                            {
+                                for (int nx = Math.Max(0, bx - 1); nx <= Math.Min(gridW - 1, bx + 1); nx++)
+                                {
+                                    if ((nx != bx || ny != by) && rawTransient[ny * gridW + nx])
+                                    {
+                                        tNeighbors++;
+                                    }
+                                }
+                            }
+                            if (tNeighbors > 0)
+                            {
+                                for (int dyB = -2; dyB <= 2; dyB++)
+                                {
+                                    int ty = by + dyB;
+                                    if (ty < minBy || ty > maxBy) continue;
+                                    for (int dxB = -2; dxB <= 2; dxB++)
+                                    {
+                                        int tx = bx + dxB;
+                                        if (tx < 0 || tx >= gridW) continue;
+                                        dilatedTransient[ty * gridW + tx] = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                FillCompactComponentBoxes(dilatedOverlay, gridW, minBy, maxBy);
+                FillCompactComponentBoxes(dilatedTransient, gridW, minBy, maxBy);
+
+                // 若先前检测到的悬浮按钮在本帧（例如滚到页面底部）已消失，立即清除遮挡掩码以便本帧干净内容立刻自愈
+                int prevOverlayCount = 0;
+                int prevOverlayChanged = 0;
+                for (int i = 0; i < _viewportOverlayMask.Length; i++)
+                {
+                    if (_viewportOverlayMask[i] > 0)
+                    {
+                        prevOverlayCount++;
+                        if (blockStatDiff[i] >= 6.5) prevOverlayChanged++;
+                    }
+                }
+                bool overlayVanished = (prevOverlayCount > 0 && prevOverlayChanged >= Math.Max(3, prevOverlayCount / 3));
+
+                // 若当前视口内悬浮遮挡面积占比异常过高（超过 45%），说明可能是极低对比度整屏变化，放弃更新防止误伤正文
+                int activeBlocks = Math.Max(1, (maxBy - minBy + 1) * gridW);
+                bool validOverlayDetection = detectedOverlayBlocks > 0 && detectedOverlayBlocks < activeBlocks * 0.45;
+
+                // 3. 更新持久视口悬浮掩码 TTL（在连续小步滚动 dy < 按钮高度 时仍能记住完整按钮区域）
+                for (int i = 0; i < _viewportOverlayMask.Length; i++)
+                {
+                    if (overlayVanished)
+                    {
+                        _viewportOverlayMask[i] = 0;
+                    }
+                    else if (validOverlayDetection && dilatedOverlay[i])
+                    {
+                        _viewportOverlayMask[i] = 4;
+                    }
+                    else if (_viewportOverlayMask[i] > 0)
+                    {
+                        if (blockStatDiff[i] <= 5.5) _viewportOverlayMask[i] = 3;
+                        else _viewportOverlayMask[i]--;
+                    }
+                }
+
+                // 4. 在长图脏区掩码中标记：
+                //    (a) 上一帧处于悬浮遮挡区及瞬时气泡区的历史行
+                //    (b) 本帧新拼接区域处于悬浮遮挡区的新增行（留待后续滚动露出时自动擦除）
+                int oldOffsetBase = oldLongH - h;
+                int newOffsetBase = newTotalH - h;
+                int freshStartY = Math.Max(0, seamY - dy);
+
+                for (int by = minBy; by <= maxBy; by++)
+                {
+                    int y0 = by * OverlayBlockSize;
+                    int yEnd = Math.Min(activeBottom, y0 + OverlayBlockSize);
+                    for (int bx = 0; bx < gridW; bx++)
+                    {
+                        int idx = by * gridW + bx;
+                        bool isOverlay = _viewportOverlayMask[idx] > 0;
+                        bool isTransient = dilatedTransient[idx];
+
+                        if (isOverlay || isTransient)
+                        {
+                            // 标记上一帧在历史长图中的落点为脏区
+                            for (int y = y0; y < yEnd; y++)
+                            {
+                                int prevLongY = oldOffsetBase + y;
+                                if (prevLongY >= 0 && prevLongY < newTotalH)
+                                {
+                                    SetLongDirty(bx, prevLongY, true);
+                                }
+                            }
+                        }
+
+                        if (isOverlay && yEnd > freshStartY)
+                        {
+                            // 标记本帧新追加部分在长图中的落点为脏区
+                            int markStart = Math.Max(y0, freshStartY);
+                            for (int y = markStart; y < yEnd; y++)
+                            {
+                                int curLongY = newOffsetBase + y;
+                                if (curLongY >= 0 && curLongY < newTotalH)
+                                {
+                                    SetLongDirty(bx, curLongY, true);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 5. 自愈阶段：遍历本帧所有【未被悬浮层遮挡】的视口行，将长图中对应的脏区像素直接替换为干净内容！
+                for (int y = activeTop; y < activeBottom; y++)
+                {
+                    int longY = newOffsetBase + y;
+                    if (longY < 0 || longY >= newTotalH) continue;
+
+                    int by = y / OverlayBlockSize;
+                    byte* dstRow = ptrLong + longY * strideLong;
+                    byte* srcRow = ptrFresh + y * strideFrame;
+
+                    for (int bx = 0; bx < gridW; bx++)
+                    {
+                        if (_viewportOverlayMask[by * gridW + bx] > 0) continue;
+                        if (!IsLongDirty(bx, longY)) continue;
+
+                        int x0 = bx * OverlayBlockSize;
+                        int xEnd = Math.Min(w, x0 + OverlayBlockSize);
+                        int startByte = x0 * 4;
+                        int endByte = xEnd * 4;
+                        for (int b = startByte; b < endByte; b++)
+                        {
+                            dstRow[b] = srcRow[b];
+                        }
+                        SetLongDirty(bx, longY, false);
                     }
                 }
             }
@@ -933,7 +1271,7 @@ public sealed class ScrollStitcher
             }
         }
 
-        int maxBotScan = (int)(h * 0.22);
+        int maxBotScan = (int)(h * 0.28);
         int bottomFixedH = 0;
         for (int y = h - 3; y >= h - maxBotScan; y--)
         {
