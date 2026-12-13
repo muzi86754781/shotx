@@ -124,10 +124,19 @@ enum TranslationService {
         from source: String = "auto",
         to target: String = "auto"
     ) async -> (translatedText: String, detectedSource: String) {
+        let primary = PreferencesStore.shared.enabledTranslationPlatforms.first ?? PreferencesStore.shared.translationPlatform
+        return await translate(text: text, using: primary, from: source, to: target)
+    }
+
+    static func translate(
+        text: String,
+        using platform: TranslationPlatform,
+        from source: String = "auto",
+        to target: String = "auto"
+    ) async -> (translatedText: String, detectedSource: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return ("", "") }
 
-        // Determine destination language if auto
         var destLang = target
         if destLang == "auto" {
             let containsChinese = trimmed.unicodeScalars.contains { $0.value >= 0x4E00 && $0.value <= 0x9FA5 }
@@ -136,22 +145,56 @@ enum TranslationService {
 
         let sourceLang = (source == "auto") ? "auto" : source
 
-        // Check configured platform
-        let platform = PreferencesStore.shared.translationPlatform
-        if platform == .baidu {
+        switch platform {
+        case .google:
+            return await translateGoogleFree(text: trimmed, sourceLang: sourceLang, destLang: destLang, rawSource: source)
+        case .baidu:
+            let appid = PreferencesStore.shared.baiduTranslateAppId.trimmingCharacters(in: .whitespacesAndNewlines)
+            let key = PreferencesStore.shared.baiduTranslateSecretKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !appid.isEmpty, !key.isEmpty else {
+                return ("（未配置百度翻译 APP ID / 密钥）", sourceLang)
+            }
             if let result = await translateBaidu(text: trimmed, from: sourceLang, to: destLang) {
                 return (result, sourceLang)
             }
+            return ("（百度翻译请求失败，请检查网络或密钥）", sourceLang)
+        case .youdao:
+            let appKey = PreferencesStore.shared.youdaoTranslateAppKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            let appSecret = PreferencesStore.shared.youdaoTranslateAppSecret.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !appKey.isEmpty, !appSecret.isEmpty else {
+                return ("（未配置有道智云 AppKey / Secret）", sourceLang)
+            }
+            if let result = await translateYoudao(text: trimmed, from: sourceLang, to: destLang, appKey: appKey, appSecret: appSecret) {
+                return (result, sourceLang)
+            }
+            return ("（有道翻译请求失败，请检查网络或密钥）", sourceLang)
+        case .tencent:
+            let sid = PreferencesStore.shared.tencentTranslateSecretId.trimmingCharacters(in: .whitespacesAndNewlines)
+            let skey = PreferencesStore.shared.tencentTranslateSecretKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !sid.isEmpty, !skey.isEmpty else {
+                return ("（未配置腾讯云 SecretId / SecretKey）", sourceLang)
+            }
+            return ("（腾讯云 TMT 签名接口暂未启用，建议使用谷歌/百度/有道）", sourceLang)
         }
+    }
 
-        // Default: Google Translate API free endpoint
-        if let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
-            let urlString = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=\(sourceLang)&tl=\(destLang)&dt=t&q=\(encoded)"
-            if let url = URL(string: urlString) {
-                var request = URLRequest(url: url)
-                request.timeoutInterval = 6.0
-                if let (data, _) = try? await URLSession.shared.data(for: request) {
-                    if let json = try? JSONSerialization.jsonObject(with: data) as? [Any],
+    private static func translateGoogleFree(
+        text: String,
+        sourceLang: String,
+        destLang: String,
+        rawSource: String
+    ) async -> (translatedText: String, detectedSource: String) {
+        let ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        if let encoded = text.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
+            for client in ["dict-chrome-ex", "gtx"] {
+                let urlString = "https://translate.googleapis.com/translate_a/single?client=\(client)&sl=\(sourceLang)&tl=\(destLang)&dt=t&q=\(encoded)"
+                if let url = URL(string: urlString) {
+                    var request = URLRequest(url: url)
+                    request.timeoutInterval = 6.0
+                    request.setValue(ua, forHTTPHeaderField: "User-Agent")
+                    if let (data, resp) = try? await URLSession.shared.data(for: request),
+                       let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+                       let json = try? JSONSerialization.jsonObject(with: data) as? [Any],
                        let sentences = json.first as? [Any] {
                         var result = ""
                         for s in sentences {
@@ -159,30 +202,88 @@ enum TranslationService {
                                 result += textPiece
                             }
                         }
-                        let detected = (json.count > 1 ? json[1] as? String : nil) ?? "auto"
+                        let detected = (json.count > 2 ? json[2] as? String : nil) ?? "auto"
                         if !result.isEmpty {
                             return (result, detected)
                         }
                     }
                 }
             }
-        }
 
-        // Fallback: MyMemory API
-        if let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
-            let pair = (source == "auto" ? "autodetect" : source) + "|\(destLang)"
-            let urlString = "https://api.mymemory.translated.net/get?q=\(encoded)&langpair=\(pair)"
+            // Fallback: MyMemory API
+            let srcPair: String
+            if rawSource == "auto" {
+                let hasCJK = text.unicodeScalars.contains { $0.value >= 0x4E00 && $0.value <= 0x9FA5 }
+                srcPair = hasCJK ? "zh-CN" : "en"
+            } else {
+                srcPair = rawSource
+            }
+            let pair = "\(srcPair)|\(destLang == "zh" ? "zh-CN" : destLang)"
+            let urlString = "https://api.mymemory.translated.net/get?q=\(encoded)&langpair=\(pair.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? pair)"
             if let url = URL(string: urlString),
                let (data, _) = try? await URLSession.shared.data(from: url),
                let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                let resData = json["responseData"] as? [String: Any],
                let translation = resData["translatedText"] as? String,
                !translation.isEmpty {
-                return (translation, source)
+                return (translation, rawSource)
             }
         }
 
-        return ("翻译服务连接中，请稍候重试…", source)
+        return ("（翻译接口繁忙，请稍候重试）", rawSource)
+    }
+
+    private static func translateYoudao(text: String, from: String, to: String, appKey: String, appSecret: String) async -> String? {
+        let salt = UUID().uuidString
+        let curtime = "\(Int(Date().timeIntervalSince1970))"
+        let input: String
+        if text.count <= 20 {
+            input = text
+        } else {
+            let prefix = text.prefix(10)
+            let suffix = text.suffix(10)
+            input = "\(prefix)\(text.count)\(suffix)"
+        }
+        let sign = sha256("\(appKey)\(input)\(salt)\(curtime)\(appSecret)")
+        let yFrom = (from == "auto") ? "auto" : (from == "zh" ? "zh-CHS" : from)
+        let yTo = (to == "zh") ? "zh-CHS" : to
+
+        guard let url = URL(string: "https://openapi.youdao.com/api") else { return nil }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 6.0
+        req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        var comps = URLComponents()
+        comps.queryItems = [
+            URLQueryItem(name: "q", value: text),
+            URLQueryItem(name: "from", value: yFrom),
+            URLQueryItem(name: "to", value: yTo),
+            URLQueryItem(name: "appKey", value: appKey),
+            URLQueryItem(name: "salt", value: salt),
+            URLQueryItem(name: "sign", value: sign),
+            URLQueryItem(name: "signType", value: "v3"),
+            URLQueryItem(name: "curtime", value: curtime)
+        ]
+        req.httpBody = comps.percentEncodedQuery?.data(using: .utf8)
+
+        guard let (data, _) = try? await URLSession.shared.data(for: req),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let list = json["translation"] as? [String],
+              !list.isEmpty else {
+            return nil
+        }
+        return list.joined(separator: "\n")
+    }
+
+    private static func sha256(_ string: String) -> String {
+        let length = Int(CC_SHA256_DIGEST_LENGTH)
+        var digest = [UInt8](repeating: 0, count: length)
+        if let d = string.data(using: .utf8) {
+            _ = d.withUnsafeBytes { (body: UnsafeRawBufferPointer) in
+                CC_SHA256(body.baseAddress, CC_LONG(d.count), &digest)
+            }
+        }
+        return (0..<length).map { String(format: "%02x", digest[$0]) }.joined()
     }
 
     private static func translateBaidu(text: String, from: String, to: String) async -> String? {
@@ -251,9 +352,17 @@ enum TranslationService {
 
 // MARK: - View Model (Reactive state)
 
+struct EngineTranslationResult: Identifiable {
+    let id: TranslationPlatform
+    var platform: TranslationPlatform
+    var translatedText: String
+    var isTranslating: Bool
+}
+
 final class TranslationViewModel: ObservableObject {
     @Published var inputText: String = ""
     @Published var translatedText: String = ""
+    @Published var engineResults: [EngineTranslationResult] = []
     @Published var sourceLanguage: TranslationLanguage = .auto
     @Published var targetLanguage: TranslationLanguage = .auto
     @Published var isPinned: Bool = true {
@@ -263,38 +372,106 @@ final class TranslationViewModel: ObservableObject {
     }
     @Published var isTranslating: Bool = false
     @Published var engineName: String = "谷歌翻译"
+    private var translationGeneration: Int = 0
 
     init() {
         if UserDefaults.standard.object(forKey: "com.shotx.translation.isPinned") != nil {
             isPinned = UserDefaults.standard.bool(forKey: "com.shotx.translation.isPinned")
         }
-        engineName = PreferencesStore.shared.translationPlatform.displayName
+        syncEnabledEngines()
+    }
+
+    func syncEnabledEngines() {
+        let enabled = PreferencesStore.shared.enabledTranslationPlatforms
+        let platforms = enabled.isEmpty ? [.google] : enabled
+        engineName = platforms.count == 1 ? platforms[0].displayName : "已启用 \(platforms.count) 个翻译平台"
+
+        let currentIds = engineResults.map { $0.platform }
+        if currentIds != platforms {
+            let oldMap = Dictionary(uniqueKeysWithValues: engineResults.map { ($0.platform, $0.translatedText) })
+            engineResults = platforms.map { p in
+                EngineTranslationResult(id: p, platform: p, translatedText: oldMap[p] ?? "", isTranslating: false)
+            }
+        }
     }
 
     func performTranslation() {
+        syncEnabledEngines()
         let text = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else {
             translatedText = ""
+            for i in engineResults.indices {
+                engineResults[i].translatedText = ""
+                engineResults[i].isTranslating = false
+            }
+            isTranslating = false
             return
         }
+
+        translationGeneration += 1
+        let gen = translationGeneration
         isTranslating = true
+        let platforms = engineResults.map { $0.platform }
+        for i in engineResults.indices {
+            engineResults[i].isTranslating = true
+        }
+
+        let srcRaw = sourceLanguage.rawValue
+        let dstRaw = targetLanguage.rawValue
+        let srcDisplay = sourceLanguage.displayName
+        let dstDisplay = targetLanguage.displayName
+
         Task {
-            let res = await TranslationService.translate(
-                text: text,
-                from: sourceLanguage.rawValue,
-                to: targetLanguage.rawValue
-            )
+            var firstValidText: String?
+            var firstValidEngine: String?
+
+            await withTaskGroup(of: (TranslationPlatform, String).self) { group in
+                for platform in platforms {
+                    group.addTask {
+                        let res = await TranslationService.translate(
+                            text: text,
+                            using: platform,
+                            from: srcRaw,
+                            to: dstRaw
+                        )
+                        return (platform, res.translatedText)
+                    }
+                }
+
+                for await (platform, resultText) in group {
+                    if firstValidText == nil && !resultText.isEmpty && !resultText.hasPrefix("（") {
+                        firstValidText = resultText
+                        firstValidEngine = platform.displayName
+                    }
+                    let capturedFirst = firstValidText
+                    await MainActor.run {
+                        guard self.translationGeneration == gen else { return }
+                        if let idx = self.engineResults.firstIndex(where: { $0.platform == platform }) {
+                            self.engineResults[idx].translatedText = resultText
+                            self.engineResults[idx].isTranslating = false
+                        }
+                        if let valid = capturedFirst {
+                            self.translatedText = valid
+                        }
+                    }
+                }
+            }
+
+            let finalValid = firstValidText
+            let finalEngine = firstValidEngine
             await MainActor.run {
-                self.translatedText = res.translatedText
+                guard self.translationGeneration == gen else { return }
                 self.isTranslating = false
-                self.engineName = PreferencesStore.shared.translationPlatform.displayName
-                TranslationStore.shared.add(
-                    source: text,
-                    target: res.translatedText,
-                    from: self.sourceLanguage.displayName,
-                    to: self.targetLanguage.displayName,
-                    engine: self.engineName
-                )
+                if let valid = finalValid {
+                    self.translatedText = valid
+                    TranslationStore.shared.add(
+                        source: text,
+                        target: valid,
+                        from: srcDisplay,
+                        to: dstDisplay,
+                        engine: finalEngine ?? self.engineName
+                    )
+                }
             }
         }
     }
@@ -334,6 +511,7 @@ final class TranslationController {
     let viewModel = TranslationViewModel()
 
     func show(text: String = "") {
+        viewModel.syncEnabledEngines()
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
             viewModel.inputText = trimmed
@@ -377,7 +555,7 @@ final class TranslationController {
         let h = FirstMouseHostingView(rootView: view)
         self.hosting = h
 
-        let size = NSSize(width: 480, height: 420)
+        let size = NSSize(width: 480, height: 470)
         h.frame = NSRect(origin: .zero, size: size)
 
         // Use FloatingKeyPanel so borderless panel can become key and accept keyboard input!
@@ -631,70 +809,76 @@ struct TranslationWindowView: View {
             .clipShape(RoundedRectangle(cornerRadius: 8))
             .padding(.horizontal, 16)
 
-            // Translation Result Card (Both click and editable!)
-            VStack(alignment: .leading, spacing: 8) {
-                // Engine Header
-                HStack(spacing: 6) {
-                    ZStack {
-                        Circle()
-                            .fill(Color.blue)
-                            .frame(width: 18, height: 18)
-                        Text("译")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(.white)
-                    }
+            // Multi-Engine Translation Result Cards (Scrollable when multiple platforms are enabled)
+            ScrollView {
+                VStack(spacing: 10) {
+                    ForEach($viewModel.engineResults) { $item in
+                        VStack(alignment: .leading, spacing: 8) {
+                            // Engine Header
+                            HStack(spacing: 6) {
+                                ZStack {
+                                    Circle()
+                                        .fill(item.platform == .google ? Color.red.opacity(0.85) : Color.blue)
+                                        .frame(width: 18, height: 18)
+                                    Text(item.platform == .google ? "G" : "译")
+                                        .font(.system(size: 10, weight: .bold))
+                                        .foregroundStyle(.white)
+                                }
 
-                    Text(viewModel.engineName)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.secondary)
+                                Text(item.platform.displayName)
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(.secondary)
 
-                    Spacer()
+                                Spacer()
 
-                    if viewModel.isTranslating {
-                        ProgressView()
-                            .scaleEffect(0.6)
-                            .frame(width: 16, height: 16)
+                                if item.isTranslating {
+                                    ProgressView()
+                                        .scaleEffect(0.6)
+                                        .frame(width: 16, height: 16)
+                                }
+                            }
+
+                            // Translated Content (Editable InterceptingTextEditor)
+                            InterceptingTextEditor(text: $item.translatedText, isEditable: true, onEnter: nil)
+                                .frame(minHeight: viewModel.engineResults.count > 1 ? 64 : 84, maxHeight: 115)
+
+                            // Actions: Speak & Copy
+                            HStack(spacing: 14) {
+                                Button {
+                                    TranslationService.speak(text: item.translatedText, language: viewModel.targetLanguage.rawValue)
+                                } label: {
+                                    Image(systemName: "speaker.wave.2")
+                                        .font(.system(size: 14))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                                .help("朗读译文")
+                                .disabled(item.translatedText.isEmpty)
+
+                                Button {
+                                    copyToClipboard(item.translatedText)
+                                } label: {
+                                    Image(systemName: "doc.on.doc")
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                                .help("复制译文")
+                                .disabled(item.translatedText.isEmpty)
+
+                                Spacer()
+                            }
+                        }
+                        .padding(12)
+                        .background(Color(NSColor.textBackgroundColor))
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
                     }
                 }
-
-                // Translated Content (Editable InterceptingTextEditor, no placeholder)
-                InterceptingTextEditor(text: $viewModel.translatedText, isEditable: true, onEnter: nil)
-                    .frame(minHeight: 80, maxHeight: 110)
-
-                // Actions: Speak & Copy
-                HStack(spacing: 14) {
-                    Button {
-                        TranslationService.speak(text: viewModel.translatedText, language: viewModel.targetLanguage.rawValue)
-                    } label: {
-                        Image(systemName: "speaker.wave.2")
-                            .font(.system(size: 14))
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .help("朗读译文")
-                    .disabled(viewModel.translatedText.isEmpty)
-
-                    Button {
-                        copyToClipboard(viewModel.translatedText)
-                    } label: {
-                        Image(systemName: "doc.on.doc")
-                            .font(.system(size: 13))
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .help("复制译文")
-                    .disabled(viewModel.translatedText.isEmpty)
-
-                    Spacer()
-                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 14)
             }
-            .padding(12)
-            .background(Color(NSColor.textBackgroundColor))
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-            .padding(.horizontal, 16)
-            .padding(.bottom, 14)
         }
-        .frame(width: 480, height: 420)
+        .frame(width: 480, height: 470)
         .background(
             RoundedRectangle(cornerRadius: 16)
                 .fill(Color(NSColor.windowBackgroundColor))

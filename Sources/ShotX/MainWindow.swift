@@ -1225,24 +1225,43 @@ struct SettingsView: View {
                     icon: "globe",
                     tint: .indigo,
                     title: "文本翻译平台",
-                    subtitle: "配置多语言机器翻译服务平台与密钥"
+                    subtitle: "可同时勾选启用多个翻译平台，翻译弹框中将并发展示各平台译文"
                 ) {
                     VStack(alignment: .leading, spacing: 14) {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("翻译服务平台")
-                                    .font(.system(size: 13, weight: .medium))
-                                Text("支持谷歌翻译、百度通用翻译、有道智云、腾讯云机器翻译")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Picker("", selection: $preferences.translationPlatform) {
-                                ForEach(TranslationPlatform.allCases) { p in
-                                    Text(p.displayName).tag(p)
+                        VStack(spacing: 6) {
+                            ForEach(TranslationPlatform.allCases) { p in
+                                let isSelected = (preferences.translationPlatform == p)
+                                HStack(spacing: 10) {
+                                    Toggle("", isOn: Binding(
+                                        get: { preferences.isTranslationPlatformEnabled(p) },
+                                        set: { preferences.setTranslationPlatform(p, enabled: $0) }
+                                    ))
+                                    .toggleStyle(.checkbox)
+                                    .labelsHidden()
+
+                                    Text(p.displayName)
+                                        .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                                        .foregroundStyle(isSelected ? Color.accentColor : .primary)
+
+                                    Spacer()
+
+                                    Text(p.isFree ? "免费" : "秘钥")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(p.isFree ? .green : .blue)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2)
+                                        .background((p.isFree ? Color.green : Color.blue).opacity(0.12))
+                                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .background(isSelected ? Color.accentColor.opacity(0.1) : Color(NSColor.controlBackgroundColor).opacity(0.5))
+                                .clipShape(RoundedRectangle(cornerRadius: 7))
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    preferences.translationPlatform = p
                                 }
                             }
-                            .frame(width: 260)
                         }
 
                         Divider()
@@ -1484,7 +1503,7 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 14) {
                         HStack(alignment: .top) {
                             VStack(alignment: .leading, spacing: 4) {
-                                Text("ShotX  v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.9.37")")
+                                Text("ShotX  v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.9.44")")
                                     .font(.system(size: 14, weight: .bold))
                                 HStack(spacing: 8) {
                                     Text("开发者:")

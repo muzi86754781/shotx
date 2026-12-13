@@ -1,17 +1,26 @@
 using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Linq;
 using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Speech.Synthesis;
 using System.Text.Json;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Media;
 using System.Windows.Threading;
 using ShotX.Windows.Core;
 using Application = System.Windows.Application;
+using Button = System.Windows.Controls.Button;
 using Clipboard = System.Windows.Clipboard;
+using Color = System.Windows.Media.Color;
+using ColorConverter = System.Windows.Media.ColorConverter;
 using ComboBox = System.Windows.Controls.ComboBox;
 using KeyEventArgs = System.Windows.Input.KeyEventArgs;
 
@@ -28,7 +37,32 @@ public partial class TranslationWindow : Window
     private const uint SWP_NOSIZE = 0x0001;
     private const uint SWP_NOACTIVATE = 0x0010;
 
-    private static readonly HttpClient _httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+    public class EngineResultItem : INotifyPropertyChanged
+    {
+        private string _translatedText = string.Empty;
+
+        public string EngineKey { get; set; } = "BuiltIn";
+        public string BadgeText { get; set; } = "G";
+        public SolidColorBrush BadgeBrush { get; set; } = new(Color.FromRgb(234, 67, 53));
+        public string EngineLabel { get; set; } = "谷歌翻译 (免密钥 · 默认推荐)";
+
+        public string TranslatedText
+        {
+            get => _translatedText;
+            set
+            {
+                if (_translatedText != value)
+                {
+                    _translatedText = value;
+                    PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(TranslatedText)));
+                }
+            }
+        }
+
+        public event PropertyChangedEventHandler? PropertyChanged;
+    }
+
+    private readonly ObservableCollection<EngineResultItem> _engineResults = new();
     private readonly DispatcherTimer _debounceTimer;
     private CancellationTokenSource? _cts;
     private SpeechSynthesizer? _synth;
@@ -44,6 +78,11 @@ public partial class TranslationWindow : Window
         _debounceTimer.Tick += DebounceTimer_Tick;
 
         InitializeComponent();
+        if (LstEngineResults != null)
+        {
+            LstEngineResults.ItemsSource = _engineResults;
+        }
+        SyncEngineCards();
 
         _isReady = true;
         Loaded += (_, _) =>
@@ -56,37 +95,58 @@ public partial class TranslationWindow : Window
                 TriggerTranslation();
             }
         };
-        Activated += (_, _) => UpdateActiveEngineBadge();
+        Activated += (_, _) =>
+        {
+            UpdateActiveEngineBadge();
+            if (SyncEngineCards() && !string.IsNullOrWhiteSpace(TxtSource?.Text))
+            {
+                TriggerTranslation();
+            }
+        };
+        Deactivated += (_, _) =>
+        {
+            // 未勾选置顶时，窗口失去焦点自动关闭
+            if (!_isPinned && IsLoaded)
+            {
+                try { Close(); } catch { }
+            }
+        };
+    }
+
+    private bool SyncEngineCards()
+    {
+        var enabled = PreferencesStore.EnabledTranslationEngines;
+        bool changed = _engineResults.Count != enabled.Count
+            || !enabled.SequenceEqual(_engineResults.Select(r => r.EngineKey), StringComparer.OrdinalIgnoreCase);
+
+        if (!changed) return false;
+
+        var existingTexts = _engineResults.ToDictionary(r => r.EngineKey, r => r.TranslatedText, StringComparer.OrdinalIgnoreCase);
+        _engineResults.Clear();
+        foreach (var eng in enabled)
+        {
+            var (badge, hex) = AiTranslationService.GetEngineBadge(eng);
+            var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
+            _engineResults.Add(new EngineResultItem
+            {
+                EngineKey = eng,
+                BadgeText = badge,
+                BadgeBrush = brush,
+                EngineLabel = AiTranslationService.GetEngineDetailLabel(eng),
+                TranslatedText = existingTexts.TryGetValue(eng, out var oldText) ? oldText : string.Empty
+            });
+        }
+        return true;
     }
 
     private void UpdateActiveEngineBadge()
     {
-        string engine = PreferencesStore.ActiveTranslationEngine ?? "BuiltIn";
-        string badgeName = engine switch
-        {
-            "BuiltIn" => "谷歌翻译 (免费)",
-            "Baidu" => "百度翻译",
-            "Google" => "谷歌翻译 (API)",
-            "DeepL" => "DeepL",
-            "OpenAI" => "OpenAI",
-            _ => engine
-        };
-        string detailLabel = engine switch
-        {
-            "BuiltIn" => "谷歌翻译 (免密钥 · 默认推荐)",
-            "Baidu" => "百度翻译 (官方 API)",
-            "Google" => "谷歌翻译 (官方 API)",
-            "DeepL" => "DeepL 翻译 (官方 API)",
-            "OpenAI" => "OpenAI 翻译 (AI 引擎)",
-            _ => engine
-        };
+        var enabled = PreferencesStore.EnabledTranslationEngines;
         if (TxtActiveEngineBadge != null)
         {
-            TxtActiveEngineBadge.Text = badgeName;
-        }
-        if (TxtResultEngineLabel != null)
-        {
-            TxtResultEngineLabel.Text = detailLabel;
+            TxtActiveEngineBadge.Text = enabled.Count == 1
+                ? AiTranslationService.GetEngineDisplayName(enabled[0])
+                : $"已启用 {enabled.Count} 个翻译引擎";
         }
     }
 
@@ -129,9 +189,10 @@ public partial class TranslationWindow : Window
         {
             TxtCharCount.Text = $"{TxtSource.Text.Length} 字";
         }
-        if (!string.IsNullOrWhiteSpace(result))
+        SyncEngineCards();
+        if (!string.IsNullOrWhiteSpace(result) && _engineResults.Count > 0)
         {
-            TxtResult.Text = result;
+            _engineResults[0].TranslatedText = result;
         }
         else if (IsLoaded && !string.IsNullOrWhiteSpace(TxtSource.Text))
         {
@@ -258,11 +319,12 @@ public partial class TranslationWindow : Window
     {
         if (CmbSourceLang == null || CmbTargetLang == null) return;
 
-        // 1. 将译文框内容替换到输入框后并翻译 (解决需求 3)
-        string currentResult = TxtResult.Text.Trim();
-        bool hasValidResult = !string.IsNullOrEmpty(currentResult) &&
-                              currentResult != "正在翻译中..." &&
-                              !currentResult.StartsWith("（网络翻译接口繁忙");
+        // 1. 将首个有效译文框内容替换到输入框后并翻译
+        string currentResult = _engineResults
+            .Select(r => r.TranslatedText?.Trim() ?? "")
+            .FirstOrDefault(t => !string.IsNullOrEmpty(t) && t != "正在翻译中..." && !t.StartsWith("（"))
+            ?? string.Empty;
+        bool hasValidResult = !string.IsNullOrEmpty(currentResult);
 
         if (hasValidResult)
         {
@@ -335,17 +397,18 @@ public partial class TranslationWindow : Window
 
     private async void TriggerTranslation()
     {
-        if (!_isReady || TxtSource == null || TxtResult == null || CmbSourceLang == null || CmbTargetLang == null)
+        if (!_isReady || TxtSource == null || CmbSourceLang == null || CmbTargetLang == null)
         {
             return;
         }
 
         UpdateActiveEngineBadge();
+        SyncEngineCards();
 
         string text = TxtSource.Text.Trim();
         if (string.IsNullOrEmpty(text))
         {
-            TxtResult.Text = string.Empty;
+            foreach (var item in _engineResults) item.TranslatedText = string.Empty;
             return;
         }
 
@@ -361,28 +424,48 @@ public partial class TranslationWindow : Window
             tl = (sl == "zh-CN") ? "en" : "zh-CN";
         }
 
-        TxtResult.Text = "正在翻译中...";
+        var cards = _engineResults.ToList();
+        foreach (var item in cards)
+        {
+            item.TranslatedText = "正在翻译中...";
+        }
 
-        try
+        string? firstValidForHistory = null;
+        var tasks = cards.Select(async card =>
         {
-            string result = await AiTranslationService.TranslateAsync(text, sl, tl, ct);
-            if (!string.IsNullOrWhiteSpace(result))
+            try
             {
-                TxtResult.Text = result;
-                HistoryStore.Add(HistoryType.Translation, text, result);
-                return;
+                string result = await AiTranslationService.TranslateWithEngineAsync(card.EngineKey, text, sl, tl, ct);
+                if (ct.IsCancellationRequested) return;
+                if (!string.IsNullOrWhiteSpace(result))
+                {
+                    card.TranslatedText = result;
+                    if (firstValidForHistory == null && !result.StartsWith("（"))
+                    {
+                        firstValidForHistory = result;
+                    }
+                }
+                else
+                {
+                    card.TranslatedText = "（翻译接口繁忙或未配置有效密钥，请重试）";
+                }
             }
-            TxtResult.Text = "（翻译接口繁忙或未配置有效密钥，请重试）";
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        catch
-        {
-            if (TxtResult != null)
+            catch (OperationCanceledException)
             {
-                TxtResult.Text = "（翻译遇到问题，请检查网络）";
             }
+            catch
+            {
+                if (!ct.IsCancellationRequested)
+                {
+                    card.TranslatedText = "（翻译遇到问题，请检查网络）";
+                }
+            }
+        }).ToList();
+
+        await Task.WhenAll(tasks);
+        if (!ct.IsCancellationRequested && !string.IsNullOrWhiteSpace(firstValidForHistory))
+        {
+            HistoryStore.Add(HistoryType.Translation, text, firstValidForHistory);
         }
     }
 
@@ -391,9 +474,12 @@ public partial class TranslationWindow : Window
         if (TxtSource != null) Speak(TxtSource.Text);
     }
 
-    private void BtnSpeakResult_Click(object sender, RoutedEventArgs e)
+    private void BtnSpeakEngineResult_Click(object sender, RoutedEventArgs e)
     {
-        if (TxtResult != null) Speak(TxtResult.Text);
+        if (sender is Button btn && btn.Tag is EngineResultItem item)
+        {
+            Speak(item.TranslatedText);
+        }
     }
 
     private void Speak(string text)
@@ -421,13 +507,13 @@ public partial class TranslationWindow : Window
         }
     }
 
-    private void BtnCopyResult_Click(object sender, RoutedEventArgs e)
+    private void BtnCopyEngineResult_Click(object sender, RoutedEventArgs e)
     {
-        if (TxtResult != null && !string.IsNullOrEmpty(TxtResult.Text))
+        if (sender is Button btn && btn.Tag is EngineResultItem item && !string.IsNullOrEmpty(item.TranslatedText))
         {
             try
             {
-                Clipboard.SetText(TxtResult.Text);
+                Clipboard.SetText(item.TranslatedText);
                 ModernToast.ShowSuccess("已复制译文");
             }
             catch { }

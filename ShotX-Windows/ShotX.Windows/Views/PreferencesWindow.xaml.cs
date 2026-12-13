@@ -46,7 +46,8 @@ public partial class PreferencesWindow : Window
 
         if (tabIsHistory)
         {
-            TabHistory.IsChecked = true;
+            if (NavHistory != null) NavHistory.IsChecked = true;
+            if (TxtHeaderSectionTitle != null) TxtHeaderSectionTitle.Text = "历史记录管理";
             ViewHistory.Visibility = Visibility.Visible;
             ViewSettings.Visibility = Visibility.Collapsed;
 
@@ -59,7 +60,8 @@ public partial class PreferencesWindow : Window
         }
         else
         {
-            TabSettings.IsChecked = true;
+            if (NavGeneral != null) NavGeneral.IsChecked = true;
+            if (TxtHeaderSectionTitle != null) TxtHeaderSectionTitle.Text = "通用与存储路径";
             ViewSettings.Visibility = Visibility.Visible;
             ViewHistory.Visibility = Visibility.Collapsed;
             LoadHistory();
@@ -129,49 +131,41 @@ public partial class PreferencesWindow : Window
         }
     }
 
-    private void TabHistory_Checked(object sender, RoutedEventArgs e)
+    private void ShowSettingsSection(string title, FrameworkElement? card)
     {
-        if (!_isReady || ViewHistory == null || ViewSettings == null) return;
-        ViewHistory.Visibility = Visibility.Visible;
-        ViewSettings.Visibility = Visibility.Collapsed;
-        LoadHistory();
+        if (ViewHistory != null) ViewHistory.Visibility = Visibility.Collapsed;
+        if (ViewSettings != null) ViewSettings.Visibility = Visibility.Visible;
+        if (TxtHeaderSectionTitle != null) TxtHeaderSectionTitle.Text = title;
+        card?.BringIntoView();
     }
 
-    private void TabSettings_Checked(object sender, RoutedEventArgs e)
-    {
-        if (!_isReady || ViewHistory == null || ViewSettings == null) return;
-        ViewHistory.Visibility = Visibility.Collapsed;
-        ViewSettings.Visibility = Visibility.Visible;
-    }
-
-    // --- 左侧 Windows 11 导航栏跳转 ---
+    // --- 左侧 Windows 11 统一导航栏跳转 ---
     private void NavGeneral_Click(object sender, RoutedEventArgs e)
     {
-        TabSettings.IsChecked = true;
-        CardGeneral?.BringIntoView();
+        ShowSettingsSection("通用与存储路径", CardGeneral);
     }
 
     private void NavAi_Click(object sender, RoutedEventArgs e)
     {
-        TabSettings.IsChecked = true;
-        CardAi?.BringIntoView();
+        ShowSettingsSection("识别与翻译服务", CardAi);
     }
 
     private void NavHotkeys_Click(object sender, RoutedEventArgs e)
     {
-        TabSettings.IsChecked = true;
-        CardHotkeys?.BringIntoView();
+        ShowSettingsSection("全局快捷键配置", CardHotkeys);
     }
 
     private void NavHistory_Click(object sender, RoutedEventArgs e)
     {
-        TabHistory.IsChecked = true;
+        if (ViewHistory != null) ViewHistory.Visibility = Visibility.Visible;
+        if (ViewSettings != null) ViewSettings.Visibility = Visibility.Collapsed;
+        if (TxtHeaderSectionTitle != null) TxtHeaderSectionTitle.Text = "历史记录管理";
+        LoadHistory();
     }
 
     private void NavAbout_Click(object sender, RoutedEventArgs e)
     {
-        TabSettings.IsChecked = true;
-        CardAbout?.BringIntoView();
+        ShowSettingsSection("关于 ShotX", CardAbout);
     }
 
     // --- 历史记录模块 ---
@@ -629,35 +623,45 @@ public partial class PreferencesWindow : Window
         if (PwdYoudaoOcrSecret != null) PwdYoudaoOcrSecret.Password = PreferencesStore.YoudaoOcrAppSecret ?? "";
         if (TxtYoudaoOcrSecret != null) TxtYoudaoOcrSecret.Text = PreferencesStore.YoudaoOcrAppSecret ?? "";
 
-        SelectTransEngine(PreferencesStore.ActiveTranslationEngine ?? "Baidu", false);
+        SelectTransEngine(PreferencesStore.EnabledTranslationEngines.FirstOrDefault() ?? "BuiltIn");
         SelectOcrEngine(PreferencesStore.ActiveOcrEngine ?? "System", false);
     }
 
-    private void SelectTransEngine(string engine, bool save = true)
-    {
-        if (string.IsNullOrWhiteSpace(engine)) engine = "Baidu";
-        if (save)
-        {
-            PreferencesStore.ActiveTranslationEngine = engine;
-            PreferencesStore.Save();
-            string name = engine switch
-            {
-                "Baidu" => "百度翻译",
-                "BuiltIn" => "内置免密翻译",
-                "Google" => "谷歌翻译",
-                "DeepL" => "DeepL 翻译",
-                "OpenAI" => "OpenAI / 兼容大模型",
-                _ => engine
-            };
-            ModernToast.ShowSuccess($"已生效：当前机器翻译使用【{name}】");
-        }
+    private string _selectedTransEngine = "BuiltIn";
 
-        // 重置所有翻译行样式
-        if (RowTransBaidu != null) { RowTransBaidu.Background = engine == "Baidu" ? SelectedRowBrush : TransparentBrush; ChkTransBaidu.IsChecked = engine == "Baidu"; TxtTitleTransBaidu.Foreground = engine == "Baidu" ? WhiteTextBrush : DarkTextBrush; }
-        if (RowTransBuiltIn != null) { RowTransBuiltIn.Background = engine == "BuiltIn" ? SelectedRowBrush : TransparentBrush; ChkTransBuiltIn.IsChecked = engine == "BuiltIn"; TxtTitleTransBuiltIn.Foreground = engine == "BuiltIn" ? WhiteTextBrush : DarkTextBrush; }
-        if (RowTransGoogle != null) { RowTransGoogle.Background = engine == "Google" ? SelectedRowBrush : TransparentBrush; ChkTransGoogle.IsChecked = engine == "Google"; TxtTitleTransGoogle.Foreground = engine == "Google" ? WhiteTextBrush : DarkTextBrush; }
-        if (RowTransDeepL != null) { RowTransDeepL.Background = engine == "DeepL" ? SelectedRowBrush : TransparentBrush; ChkTransDeepL.IsChecked = engine == "DeepL"; TxtTitleTransDeepL.Foreground = engine == "DeepL" ? WhiteTextBrush : DarkTextBrush; }
-        if (RowTransOpenAI != null) { RowTransOpenAI.Background = engine == "OpenAI" ? SelectedRowBrush : TransparentBrush; ChkTransOpenAI.IsChecked = engine == "OpenAI"; TxtTitleTransOpenAI.Foreground = engine == "OpenAI" ? WhiteTextBrush : DarkTextBrush; }
+    private void RefreshTransEngineRows()
+    {
+        string engine = _selectedTransEngine;
+        if (RowTransBuiltIn != null)
+        {
+            RowTransBuiltIn.Background = engine == "BuiltIn" ? SelectedRowBrush : TransparentBrush;
+            ChkTransBuiltIn.IsChecked = PreferencesStore.IsTranslationEngineEnabled("BuiltIn");
+            TxtTitleTransBuiltIn.Foreground = engine == "BuiltIn" ? WhiteTextBrush : DarkTextBrush;
+        }
+        if (RowTransBaidu != null)
+        {
+            RowTransBaidu.Background = engine == "Baidu" ? SelectedRowBrush : TransparentBrush;
+            ChkTransBaidu.IsChecked = PreferencesStore.IsTranslationEngineEnabled("Baidu");
+            TxtTitleTransBaidu.Foreground = engine == "Baidu" ? WhiteTextBrush : DarkTextBrush;
+        }
+        if (RowTransGoogle != null)
+        {
+            RowTransGoogle.Background = engine == "Google" ? SelectedRowBrush : TransparentBrush;
+            ChkTransGoogle.IsChecked = PreferencesStore.IsTranslationEngineEnabled("Google");
+            TxtTitleTransGoogle.Foreground = engine == "Google" ? WhiteTextBrush : DarkTextBrush;
+        }
+        if (RowTransDeepL != null)
+        {
+            RowTransDeepL.Background = engine == "DeepL" ? SelectedRowBrush : TransparentBrush;
+            ChkTransDeepL.IsChecked = PreferencesStore.IsTranslationEngineEnabled("DeepL");
+            TxtTitleTransDeepL.Foreground = engine == "DeepL" ? WhiteTextBrush : DarkTextBrush;
+        }
+        if (RowTransOpenAI != null)
+        {
+            RowTransOpenAI.Background = engine == "OpenAI" ? SelectedRowBrush : TransparentBrush;
+            ChkTransOpenAI.IsChecked = PreferencesStore.IsTranslationEngineEnabled("OpenAI");
+            TxtTitleTransOpenAI.Foreground = engine == "OpenAI" ? WhiteTextBrush : DarkTextBrush;
+        }
 
         // 切换右侧配置面板
         if (PnlCfgTransBaidu != null) PnlCfgTransBaidu.Visibility = engine == "Baidu" ? Visibility.Visible : Visibility.Collapsed;
@@ -667,11 +671,39 @@ public partial class PreferencesWindow : Window
         if (PnlCfgTransOpenAI != null) PnlCfgTransOpenAI.Visibility = engine == "OpenAI" ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    private void SelectTransEngine(string engine)
+    {
+        if (string.IsNullOrWhiteSpace(engine)) engine = "BuiltIn";
+        _selectedTransEngine = engine;
+        RefreshTransEngineRows();
+    }
+
     private void TransEngineRow_MouseDown(object sender, MouseButtonEventArgs e)
     {
         if (sender is FrameworkElement fe && fe.Tag is string engine)
         {
             SelectTransEngine(engine);
+        }
+    }
+
+    private void TransEngineCheck_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is System.Windows.Controls.CheckBox chk && chk.Tag is string engine)
+        {
+            bool wantEnabled = chk.IsChecked == true;
+            if (!PreferencesStore.SetTranslationEngineEnabled(engine, wantEnabled))
+            {
+                chk.IsChecked = true;
+                ModernToast.ShowWarning("至少需保留一个启用的翻译平台");
+                return;
+            }
+            SelectTransEngine(engine);
+            int count = PreferencesStore.EnabledTranslationEngines.Count;
+            string name = AiTranslationService.GetEngineDisplayName(engine);
+            ModernToast.ShowSuccess(wantEnabled
+                ? $"已启用【{name}】（当前共启用 {count} 个翻译平台）"
+                : $"已停用【{name}】（当前共启用 {count} 个翻译平台）");
         }
     }
 

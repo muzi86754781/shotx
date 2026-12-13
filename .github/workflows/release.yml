@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version (e.g. 1.9.37)'
+        description: 'Release version (e.g. 1.9.44)'
         required: false
-        default: '1.9.37'
+        default: '1.9.44'
 
 concurrency:
   group: release
@@ -41,7 +41,7 @@ jobs:
           elif [[ "$GITHUB_REF" =~ ^refs/tags/v([0-9].*) ]]; then
             VERSION="${BASH_REMATCH[1]}"
           else
-            VERSION="1.9.37"
+            VERSION="1.9.44"
           fi
           TAG="v$VERSION"
           echo "VERSION=$VERSION" >> $GITHUB_ENV
@@ -76,7 +76,7 @@ jobs:
             - **Windows 绿色便携版 (Portable)**: [ShotX-Windows-${{ env.VERSION }}-Portable.zip](https://github.com/muzi86754781/shotx/releases/download/${{ env.TAG }}/ShotX-Windows-${{ env.VERSION }}-Portable.zip)
             - **macOS 安装包 (DMG)**: [ShotX-${{ env.VERSION }}.dmg](https://github.com/muzi86754781/shotx/releases/download/${{ env.TAG }}/ShotX-${{ env.VERSION }}.dmg)
 
-            #### 🚀 本次更新亮点与修复 (v1.9.37)
+            #### 🚀 本次更新亮点与修复 (v1.9.44)
             1. **修复 Windows 端长截图第 2 下起连续滚动不拼接的问题 (Windows)**：
                - 修复连续向下滚动时历史长图重定位（`2c`）提前拦截常规向下扩展的问题，改为仅在明确处于历史上方或向下水线匹配较弱时核验历史重定位。
                - 修正固定栏检测误将上下空白页边距当成固定表头/底栏导致有效区及 `maxDy` 压缩的问题（要求固定栏同时具备内容梯度与静止特征）。

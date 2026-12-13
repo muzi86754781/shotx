@@ -25,6 +25,82 @@ public static class AiTranslationService
         return client;
     }
 
+    public static string GetEngineDisplayName(string engine) => (engine ?? "BuiltIn").ToLowerInvariant() switch
+    {
+        "builtin" => "谷歌翻译 (免费)",
+        "baidu" => "百度翻译",
+        "google" => "谷歌翻译 (API)",
+        "deepl" => "DeepL",
+        "openai" => "OpenAI",
+        _ => engine ?? "BuiltIn"
+    };
+
+    public static string GetEngineDetailLabel(string engine) => (engine ?? "BuiltIn").ToLowerInvariant() switch
+    {
+        "builtin" => "谷歌翻译 (免密钥 · 默认推荐)",
+        "baidu" => "百度翻译 (官方 API)",
+        "google" => "谷歌翻译 (官方 API)",
+        "deepl" => "DeepL 翻译 (官方 API)",
+        "openai" => "OpenAI 翻译 (AI 引擎)",
+        _ => engine ?? "BuiltIn"
+    };
+
+    public static (string Badge, string ColorHex) GetEngineBadge(string engine) => (engine ?? "BuiltIn").ToLowerInvariant() switch
+    {
+        "builtin" => ("G", "#EA4335"),
+        "baidu" => ("译", "#0067C0"),
+        "google" => ("G", "#2563EB"),
+        "deepl" => ("D", "#0F2B46"),
+        "openai" => ("AI", "#10B981"),
+        _ => ("译", "#0067C0")
+    };
+
+    public static async Task<string> TranslateWithEngineAsync(string engine, string text, string sl, string tl, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return string.Empty;
+
+        var prefs = PreferencesStore.Current;
+        try
+        {
+            switch ((engine ?? "BuiltIn").ToLowerInvariant())
+            {
+                case "builtin":
+                    return await TranslateBuiltInAsync(text, sl, tl, ct);
+
+                case "baidu":
+                    if (string.IsNullOrWhiteSpace(prefs.BaiduTranslateAppId) || string.IsNullOrWhiteSpace(prefs.BaiduTranslateSecretKey))
+                        return "（未配置百度翻译 APP ID / 密钥）";
+                    return await TranslateBaiduAsync(text, sl, tl, prefs.BaiduTranslateAppId, prefs.BaiduTranslateSecretKey, ct);
+
+                case "google":
+                    if (string.IsNullOrWhiteSpace(prefs.GoogleTranslateApiKey))
+                        return "（未配置谷歌翻译 API Key）";
+                    return await TranslateGoogleApiAsync(text, sl, tl, prefs.GoogleTranslateApiKey, ct);
+
+                case "deepl":
+                    if (string.IsNullOrWhiteSpace(prefs.DeepLTranslateApiKey))
+                        return "（未配置 DeepL API Key）";
+                    return await TranslateDeepLAsync(text, sl, tl, prefs.DeepLTranslateApiKey, ct);
+
+                case "openai":
+                    if (string.IsNullOrWhiteSpace(prefs.OpenAIApiKey))
+                        return "（未配置 OpenAI API Key）";
+                    return await TranslateOpenAIAsync(text, sl, tl, prefs.OpenAIApiKey, prefs.OpenAIBaseUrl, prefs.OpenAIModel, ct);
+
+                default:
+                    return await TranslateBuiltInAsync(text, sl, tl, ct);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            return "（翻译请求失败，请检查网络或密钥）";
+        }
+    }
+
     public static async Task<string> TranslateAsync(string text, string sl, string tl, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(text)) return string.Empty;

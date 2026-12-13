@@ -22,8 +22,9 @@ public class AppPreferences
     public string ClipboardShortcut { get; set; } = "Alt+C";
     public string TranslationShortcut { get; set; } = "Alt+V";
 
-    // OCR & 翻译多引擎配置持久化 (解决需求 3)
-    public string ActiveTranslationEngine { get; set; } = "BuiltIn"; // BuiltIn, Baidu, Google, Youdao, DeepL, OpenAI
+    // OCR & 翻译多引擎配置持久化 (支持多翻译平台同时启用)
+    public string ActiveTranslationEngine { get; set; } = "BuiltIn"; // BuiltIn, Baidu, Google, DeepL, OpenAI
+    public List<string> EnabledTranslationEngines { get; set; } = new() { "BuiltIn" };
     public string BaiduTranslateAppId { get; set; } = "";
     public string BaiduTranslateSecretKey { get; set; } = "";
     public string GoogleTranslateApiKey { get; set; } = "";
@@ -120,6 +121,72 @@ public static class PreferencesStore
     {
         get => Current.ActiveTranslationEngine ?? "BuiltIn";
         set => Current.ActiveTranslationEngine = value;
+    }
+
+    private static readonly string[] OrderedTranslationEngines = { "BuiltIn", "Baidu", "Google", "DeepL", "OpenAI" };
+
+    public static List<string> EnabledTranslationEngines
+    {
+        get
+        {
+            var list = Current.EnabledTranslationEngines;
+            if (list == null || list.Count == 0)
+            {
+                string fallback = string.IsNullOrWhiteSpace(Current.ActiveTranslationEngine) ? "BuiltIn" : Current.ActiveTranslationEngine;
+                list = new List<string> { fallback };
+                Current.EnabledTranslationEngines = list;
+            }
+            var ordered = new List<string>();
+            foreach (var eng in OrderedTranslationEngines)
+            {
+                if (list.Exists(x => string.Equals(x, eng, StringComparison.OrdinalIgnoreCase)))
+                {
+                    ordered.Add(eng);
+                }
+            }
+            if (ordered.Count == 0) ordered.Add("BuiltIn");
+            return ordered;
+        }
+    }
+
+    public static bool IsTranslationEngineEnabled(string engine)
+    {
+        return EnabledTranslationEngines.Exists(x => string.Equals(x, engine, StringComparison.OrdinalIgnoreCase));
+    }
+
+    public static bool SetTranslationEngineEnabled(string engine, bool enabled)
+    {
+        var list = EnabledTranslationEngines;
+        if (enabled)
+        {
+            if (!list.Exists(x => string.Equals(x, engine, StringComparison.OrdinalIgnoreCase)))
+            {
+                list.Add(engine);
+            }
+        }
+        else
+        {
+            if (list.Count <= 1 && list.Exists(x => string.Equals(x, engine, StringComparison.OrdinalIgnoreCase)))
+            {
+                return false; // 至少保留一个已启用的翻译引擎
+            }
+            list.RemoveAll(x => string.Equals(x, engine, StringComparison.OrdinalIgnoreCase));
+        }
+
+        var ordered = new List<string>();
+        foreach (var eng in OrderedTranslationEngines)
+        {
+            if (list.Exists(x => string.Equals(x, eng, StringComparison.OrdinalIgnoreCase)))
+            {
+                ordered.Add(eng);
+            }
+        }
+        if (ordered.Count == 0) ordered.Add("BuiltIn");
+
+        Current.EnabledTranslationEngines = ordered;
+        Current.ActiveTranslationEngine = ordered[0];
+        Save();
+        return true;
     }
 
     public static string BaiduTranslateAppId

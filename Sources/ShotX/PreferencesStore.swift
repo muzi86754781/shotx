@@ -58,6 +58,17 @@ enum TranslationPlatform: String, CaseIterable, Identifiable {
         case .tencent: return "腾讯云机器翻译 TMT"
         }
     }
+    var shortName: String {
+        switch self {
+        case .google: return "谷歌翻译"
+        case .baidu: return "百度翻译"
+        case .youdao: return "有道翻译"
+        case .tencent: return "腾讯翻译"
+        }
+    }
+    var isFree: Bool {
+        self == .google
+    }
 }
 
 final class PreferencesStore: ObservableObject {
@@ -82,6 +93,7 @@ final class PreferencesStore: ObservableObject {
 
     // Translation Keys
     private let translationPlatformKey = "com.shotx.translationPlatform"
+    private let enabledTranslationPlatformsKey = "com.shotx.enabledTranslationPlatforms"
     private let baiduTranslateAppIdKey = "com.shotx.baiduTranslateAppId"
     private let baiduTranslateSecretKeyKey = "com.shotx.baiduTranslateSecretKey"
     private let youdaoTranslateAppKeyKey = "com.shotx.youdaoTranslateAppKey"
@@ -148,6 +160,31 @@ final class PreferencesStore: ObservableObject {
     // Translation Published
     @Published var translationPlatform: TranslationPlatform {
         didSet { UserDefaults.standard.set(translationPlatform.rawValue, forKey: translationPlatformKey) }
+    }
+    @Published var enabledTranslationPlatforms: [TranslationPlatform] {
+        didSet {
+            UserDefaults.standard.set(enabledTranslationPlatforms.map { $0.rawValue }, forKey: enabledTranslationPlatformsKey)
+        }
+    }
+
+    func isTranslationPlatformEnabled(_ platform: TranslationPlatform) -> Bool {
+        enabledTranslationPlatforms.contains(platform)
+    }
+
+    func setTranslationPlatform(_ platform: TranslationPlatform, enabled: Bool) {
+        var list = enabledTranslationPlatforms
+        if enabled {
+            if !list.contains(platform) {
+                list.append(platform)
+            }
+        } else {
+            if list.count <= 1 && list.contains(platform) {
+                return
+            }
+            list.removeAll { $0 == platform }
+        }
+        let ordered = TranslationPlatform.allCases.filter { list.contains($0) }
+        enabledTranslationPlatforms = ordered.isEmpty ? [.google] : ordered
     }
     @Published var baiduTranslateAppId: String {
         didSet { UserDefaults.standard.set(baiduTranslateAppId, forKey: baiduTranslateAppIdKey) }
@@ -222,11 +259,20 @@ final class PreferencesStore: ObservableObject {
         tencentOCRSecretKey = UserDefaults.standard.string(forKey: tencentOCRSecretKeyKey) ?? ""
 
         // Load Translation
+        let loadedTransPlatform: TranslationPlatform
         if let transRaw = UserDefaults.standard.string(forKey: translationPlatformKey),
            let p = TranslationPlatform(rawValue: transRaw) {
-            translationPlatform = p
+            loadedTransPlatform = p
         } else {
-            translationPlatform = .google
+            loadedTransPlatform = .google
+        }
+        translationPlatform = loadedTransPlatform
+
+        if let savedRaws = UserDefaults.standard.stringArray(forKey: enabledTranslationPlatformsKey) {
+            let parsed = TranslationPlatform.allCases.filter { savedRaws.contains($0.rawValue) }
+            enabledTranslationPlatforms = parsed.isEmpty ? [loadedTransPlatform] : parsed
+        } else {
+            enabledTranslationPlatforms = [loadedTransPlatform]
         }
         baiduTranslateAppId = UserDefaults.standard.string(forKey: baiduTranslateAppIdKey) ?? ""
         baiduTranslateSecretKey = UserDefaults.standard.string(forKey: baiduTranslateSecretKeyKey) ?? ""
