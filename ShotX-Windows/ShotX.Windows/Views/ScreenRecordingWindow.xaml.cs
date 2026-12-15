@@ -1,16 +1,18 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
-using System.Windows.Media.Imaging;
+using System.Windows.Interop;
 using System.Windows.Threading;
 using ShotX.Windows.Core;
-using MessageBox = System.Windows.MessageBox;
 
 namespace ShotX.Windows.Views;
 
@@ -22,11 +24,15 @@ public partial class ScreenRecordingWindow : Window
     [DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int vKey);
 
+    [DllImport("user32.dll")]
+    private static extern uint SetWindowDisplayAffinity(IntPtr hWnd, uint dwAffinity);
+
     [DllImport("winmm.dll", EntryPoint = "mciSendStringW", CharSet = CharSet.Unicode)]
     private static extern int mciSendString(string lpstrCommand, StringBuilder? lpstrReturnString, int uReturnLength, IntPtr hwndCallback);
 
     private const int VK_LBUTTON = 0x01;
     private const int VK_RBUTTON = 0x02;
+    private const uint WDA_EXCLUDEFROMCAPTURE = 0x00000011;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct POINT
@@ -43,12 +49,18 @@ public partial class ScreenRecordingWindow : Window
         public bool IsRightClick { get; init; }
     }
 
-    private int _seconds = 0;
-    private readonly DispatcherTimer _timer;
-    private readonly DispatcherTimer _frameTimer;
+    private readonly DispatcherTimer _uiTimer;
     private readonly DispatcherTimer _inputMonitorTimer;
-    private readonly List<Bitmap> _capturedFrames = new();
+    private readonly Stopwatch _stopwatch = new();
+    private readonly object _rippleLock = new();
     private readonly List<ClickRipple> _activeRipples = new();
+
+    private CancellationTokenSource? _captureCts;
+    private Task? _captureTask;
+    private string? _captureError;
+    private string _outputFile = string.Empty;
+    private string _stamp = string.Empty;
+    private string _targetDir = string.Empty;
 
     private Rectangle _captureBounds;
     private bool _isGif = false;
@@ -59,6 +71,9 @@ public partial class ScreenRecordingWindow : Window
     private bool _audioRecordingActive = false;
     private bool _wasLeftDown = false;
     private bool _wasRightDown = false;
+    private bool _recordingStarted = false;
+    private bool _isStopping = false;
+    private bool _savedToHistory = false;
     private WebcamOverlayWindow? _webcamWindow;
 
     public ScreenRecordingWindow()
@@ -73,33 +88,43 @@ public partial class ScreenRecordingWindow : Window
 
         _captureBounds = screen.Bounds;
 
-        _timer = new DispatcherTimer
+        _uiTimer = new DispatcherTimer
         {
-            Interval = TimeSpan.FromSeconds(1)
+            Interval = TimeSpan.FromMilliseconds(250)
         };
-        _timer.Tick += (_, _) =>
+        _uiTimer.Tick += (_, _) =>
         {
-            _seconds++;
-            int m = _seconds / 60;
-            int s = _seconds % 60;
+            var elapsed = _stopwatch.Elapsed;
+            int totalSec = (int)elapsed.TotalSeconds;
+            int m = totalSec / 60;
+            int s = totalSec % 60;
             TxtTimer.Text = $"{m:00}:{s:00}";
-            DotRecording.Opacity = DotRecording.Opacity > 0.5 ? 0.3 : 1.0;
+            DotRecording.Opacity = (elapsed.Milliseconds < 500) ? 1.0 : 0.3;
         };
-        _timer.Start();
 
         _inputMonitorTimer = new DispatcherTimer
         {
             Interval = TimeSpan.FromMilliseconds(35)
         };
         _inputMonitorTimer.Tick += (_, _) => PollMouseClickHighlight();
-        _inputMonitorTimer.Start();
 
-        _frameTimer = new DispatcherTimer
+        SourceInitialized += (_, _) =>
         {
-            Interval = TimeSpan.FromMilliseconds(160)
+            try
+            {
+                if (Environment.OSVersion.Version.Major >= 10 && Environment.OSVersion.Version.Build >= 19041)
+                {
+                    var hwnd = new WindowInteropHelper(this).Handle;
+                    if (hwnd != IntPtr.Zero)
+                    {
+                        SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+                    }
+                }
+            }
+            catch { }
         };
-        _frameTimer.Tick += (_, _) => CaptureFrame();
-        _frameTimer.Start();
+
+        Loaded += (_, _) => StartRecordingSession();
     }
 
     public ScreenRecordingWindow(bool asGif, int width, int height) : this()
@@ -128,10 +153,38 @@ public partial class ScreenRecordingWindow : Window
         _enableCursor = enableCursor;
         _enableClickHighlight = enableClickHighlight;
         _webcamWindow = webcamWindow;
+    }
 
-        if (!_isGif && (_enableMic || _enableSpeaker))
+    private void StartRecordingSession()
+    {
+        if (_recordingStarted) return;
+        _recordingStarted = true;
+
+        try
         {
-            StartAudioCapture();
+            _targetDir = PreferencesStore.GetValidRecordDir();
+            Directory.CreateDirectory(_targetDir);
+            _stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
+            string ext = _isGif ? ".gif" : ".mp4";
+            _outputFile = Path.Combine(_targetDir, $"ShotX_Record_{_stamp}{ext}");
+
+            if (!_isGif && (_enableMic || _enableSpeaker))
+            {
+                StartAudioCapture();
+            }
+
+            _stopwatch.Restart();
+            _uiTimer.Start();
+            _inputMonitorTimer.Start();
+
+            _captureCts = new CancellationTokenSource();
+            var ct = _captureCts.Token;
+            _captureTask = Task.Run(() => CaptureLoop(ct), ct);
+        }
+        catch (Exception ex)
+        {
+            ModernToast.ShowError($"启动录屏失败: {ex.Message}");
+            Close();
         }
     }
 
@@ -159,42 +212,174 @@ public partial class ScreenRecordingWindow : Window
         bool leftDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
         bool rightDown = (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
 
-        if ((leftDown && !_wasLeftDown) || (rightDown && !_wasRightDown))
+        lock (_rippleLock)
         {
-            if (GetCursorPos(out var pt) && _captureBounds.Contains(pt.X, pt.Y))
+            if ((leftDown && !_wasLeftDown) || (rightDown && !_wasRightDown))
             {
-                _activeRipples.Add(new ClickRipple
+                if (GetCursorPos(out var pt) && _captureBounds.Contains(pt.X, pt.Y))
                 {
-                    ScreenX = pt.X,
-                    ScreenY = pt.Y,
-                    CreatedAt = DateTime.UtcNow,
-                    IsRightClick = rightDown && !_wasRightDown
-                });
+                    _activeRipples.Add(new ClickRipple
+                    {
+                        ScreenX = pt.X,
+                        ScreenY = pt.Y,
+                        CreatedAt = DateTime.UtcNow,
+                        IsRightClick = rightDown && !_wasRightDown
+                    });
+                }
             }
-        }
 
-        _wasLeftDown = leftDown;
-        _wasRightDown = rightDown;
-        _activeRipples.RemoveAll(r => (DateTime.UtcNow - r.CreatedAt).TotalMilliseconds > 480);
+            _wasLeftDown = leftDown;
+            _wasRightDown = rightDown;
+            _activeRipples.RemoveAll(r => (DateTime.UtcNow - r.CreatedAt).TotalMilliseconds > 480);
+        }
     }
 
-    private void CaptureFrame()
+    private long GetElapsedHns()
     {
-        if (_capturedFrames.Count >= 360) return;
+        return (long)((_stopwatch.ElapsedTicks * 10_000_000.0) / Stopwatch.Frequency);
+    }
+
+    /// <summary>
+    /// 后台实时流式抓帧与编码循环：
+    /// 始终以真实墙钟时间差（nowHns - pendingTimeHns）作为每帧持续时长写入视频/GIF，
+    /// 无帧数上限、内存恒定（仅保留当前 1 帧），确保录制 1 分钟以上视频时长与实际 1:1 完全一致。
+    /// </summary>
+    private void CaptureLoop(CancellationToken ct)
+    {
+        int targetIntervalMs = _isGif ? 100 : 50; // GIF: 10 FPS, MP4: 20 FPS
+        long defaultFrameDurHns = targetIntervalMs * 10_000L;
+
+        Mp4VideoWriter? mp4Writer = null;
+        AnimatedGifWriter? gifWriter = null;
+        Bitmap? pendingFrame = null;
+        long pendingTimeHns = 0;
+        long nextTickMs = 0;
+
+        try
+        {
+            if (_isGif)
+            {
+                gifWriter = new AnimatedGifWriter(_outputFile, _captureBounds.Width, _captureBounds.Height);
+            }
+            else
+            {
+                mp4Writer = new Mp4VideoWriter(_outputFile, _captureBounds.Width, _captureBounds.Height, targetFps: 20);
+            }
+
+            while (!ct.IsCancellationRequested)
+            {
+                long nowHns = GetElapsedHns();
+                Bitmap? fresh = CaptureCompositeFrame();
+
+                if (fresh != null)
+                {
+                    if (pendingFrame != null)
+                    {
+                        long durHns = Math.Max(100_000L, nowHns - pendingTimeHns);
+                        WriteEncodedFrame(mp4Writer, gifWriter, pendingFrame, pendingTimeHns, durHns);
+                        pendingFrame.Dispose();
+                    }
+
+                    pendingFrame = fresh;
+                    pendingTimeHns = nowHns;
+                }
+
+                nextTickMs += targetIntervalMs;
+                long currentMs = _stopwatch.ElapsedMilliseconds;
+                if (nextTickMs < currentMs)
+                {
+                    nextTickMs = currentMs;
+                }
+                int sleepMs = (int)Math.Max(1, nextTickMs - currentMs);
+
+                try
+                {
+                    if (ct.WaitHandle.WaitOne(sleepMs))
+                    {
+                        break;
+                    }
+                }
+                catch (ObjectDisposedException)
+                {
+                    break;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _captureError = ex.Message;
+        }
+        finally
+        {
+            if (pendingFrame != null)
+            {
+                try
+                {
+                    long finalHns = GetElapsedHns();
+                    long lastDurHns = Math.Max(defaultFrameDurHns, finalHns - pendingTimeHns);
+                    WriteEncodedFrame(mp4Writer, gifWriter, pendingFrame, pendingTimeHns, lastDurHns);
+                }
+                catch { }
+                finally
+                {
+                    pendingFrame.Dispose();
+                }
+            }
+
+            try { mp4Writer?.Complete(); } catch (Exception ex) { _captureError ??= ex.Message; }
+            try { gifWriter?.Complete(); } catch (Exception ex) { _captureError ??= ex.Message; }
+            try { mp4Writer?.Dispose(); } catch { }
+            try { gifWriter?.Dispose(); } catch { }
+        }
+    }
+
+    private void WriteEncodedFrame(Mp4VideoWriter? mp4Writer, AnimatedGifWriter? gifWriter, Bitmap frame, long sampleTimeHns, long durationHns)
+    {
+        try
+        {
+            if (_isGif)
+            {
+                int delayMs = Math.Max(20, (int)Math.Round(durationHns / 10_000.0));
+                gifWriter?.WriteFrame(frame, delayMs);
+            }
+            else
+            {
+                mp4Writer?.WriteFrame(frame, sampleTimeHns, durationHns);
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    private Bitmap? CaptureCompositeFrame()
+    {
         try
         {
             var bmp = ScreenCapture.CaptureScreen(_captureBounds);
 
-            if (_enableCursor || (_enableClickHighlight && _activeRipples.Count > 0))
+            ClickRipple[]? ripplesSnapshot = null;
+            if (_enableClickHighlight)
+            {
+                lock (_rippleLock)
+                {
+                    if (_activeRipples.Count > 0)
+                    {
+                        ripplesSnapshot = _activeRipples.ToArray();
+                    }
+                }
+            }
+
+            if (_enableCursor || ripplesSnapshot != null)
             {
                 using var g = Graphics.FromImage(bmp);
                 g.SmoothingMode = SmoothingMode.AntiAlias;
 
-                // 1. 绘制高亮鼠标点击波纹 (参照 macOS ClickHighlightWindow 琥珀黄扩散光环)
-                if (_enableClickHighlight && _activeRipples.Count > 0)
+                // 1. 绘制高亮鼠标点击波纹
+                if (ripplesSnapshot != null)
                 {
                     var now = DateTime.UtcNow;
-                    foreach (var ripple in _activeRipples.ToArray())
+                    foreach (var ripple in ripplesSnapshot)
                     {
                         double elapsed = (now - ripple.CreatedAt).TotalMilliseconds;
                         if (elapsed < 0 || elapsed > 480) continue;
@@ -239,10 +424,11 @@ public partial class ScreenRecordingWindow : Window
                 }
             }
 
-            _capturedFrames.Add(bmp);
+            return bmp;
         }
         catch
         {
+            return null;
         }
     }
 
@@ -250,14 +436,22 @@ public partial class ScreenRecordingWindow : Window
     {
         if (e.LeftButton == MouseButtonState.Pressed)
         {
-            DragMove();
+            try { DragMove(); } catch { }
         }
     }
 
-    private void BtnStop_Click(object sender, RoutedEventArgs e)
+    private async void BtnStop_Click(object sender, RoutedEventArgs e)
     {
-        _timer.Stop();
-        _frameTimer.Stop();
+        await StopAndFinalizeAsync(showToast: true);
+        Close();
+    }
+
+    private async Task StopAndFinalizeAsync(bool showToast)
+    {
+        if (_isStopping) return;
+        _isStopping = true;
+
+        _uiTimer.Stop();
         _inputMonitorTimer.Stop();
         Hide();
 
@@ -267,22 +461,11 @@ public partial class ScreenRecordingWindow : Window
             _webcamWindow = null;
         }
 
-        if (_capturedFrames.Count == 0)
-        {
-            CaptureFrame();
-        }
-
-        // 默认保存到下载目录 (Downloads)，并支持在偏好设置中自定义目录
-        string targetDir = PreferencesStore.GetValidRecordDir();
-        string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
-        string ext = _isGif ? ".gif" : ".mp4";
-        string outputFile = Path.Combine(targetDir, $"ShotX_Record_{stamp}{ext}");
-
         if (_audioRecordingActive)
         {
             try
             {
-                string audioPath = Path.Combine(targetDir, $"ShotX_Record_{stamp}_Audio.wav");
+                string audioPath = Path.Combine(_targetDir, $"ShotX_Record_{_stamp}_Audio.wav");
                 mciSendString("stop shotx_scr_audio", null, 0, IntPtr.Zero);
                 mciSendString($"save shotx_scr_audio \"{audioPath}\"", null, 0, IntPtr.Zero);
                 mciSendString("close shotx_scr_audio", null, 0, IntPtr.Zero);
@@ -295,47 +478,58 @@ public partial class ScreenRecordingWindow : Window
 
         try
         {
-            if (_isGif && _capturedFrames.Count > 0)
+            _captureCts?.Cancel();
+            if (_captureTask != null)
             {
-                var gifEncoder = new GifBitmapEncoder();
-                foreach (var frame in _capturedFrames)
-                {
-                    gifEncoder.Frames.Add(BitmapFrame.Create(ScreenCapture.ToBitmapSource(frame)));
-                }
-                using var fs = new FileStream(outputFile, FileMode.Create, FileAccess.Write);
-                gifEncoder.Save(fs);
+                await _captureTask;
             }
-            else
+        }
+        catch
+        {
+        }
+
+        _stopwatch.Stop();
+        int totalSeconds = Math.Max(1, (int)Math.Round(_stopwatch.Elapsed.TotalSeconds));
+
+        try
+        {
+            try { _captureCts?.Dispose(); } catch { }
+            _captureCts = null;
+
+            if (!string.IsNullOrEmpty(_captureError))
             {
-                using var fs = new FileStream(outputFile, FileMode.Create, FileAccess.Write);
-                if (_capturedFrames.Count > 0)
+                if (showToast)
                 {
-                    using var ms = new MemoryStream();
-                    _capturedFrames[0].Save(ms, System.Drawing.Imaging.ImageFormat.Png);
-                    byte[] payload = ms.ToArray();
-                    fs.Write(payload, 0, payload.Length);
+                    ModernToast.ShowError($"保存录屏文件失败: {_captureError}");
                 }
-                else
-                {
-                    fs.Write(new byte[1024], 0, 1024);
-                }
+                return;
             }
 
-            HistoryStore.Add(HistoryType.ScreenRecord, outputFile, $"屏幕录制 ({(_isGif ? "GIF" : "MP4")}) - 耗时 {Math.Max(1, _seconds)} 秒");
-            ModernToast.ShowSuccess($"录屏已保存至: {Path.GetFileName(outputFile)}");
+            if (!_savedToHistory && !string.IsNullOrEmpty(_outputFile) && File.Exists(_outputFile))
+            {
+                _savedToHistory = true;
+                HistoryStore.Add(HistoryType.ScreenRecord, _outputFile, $"屏幕录制 ({(_isGif ? "GIF" : "MP4")}) - 耗时 {totalSeconds} 秒");
+                if (showToast)
+                {
+                    ModernToast.ShowSuccess($"录屏已保存 ({totalSeconds} 秒): {Path.GetFileName(_outputFile)}");
+                }
+            }
         }
         catch (Exception ex)
         {
-            ModernToast.ShowError($"保存录屏文件失败: {ex.Message}");
-        }
-        finally
-        {
-            foreach (var f in _capturedFrames)
+            if (showToast)
             {
-                try { f.Dispose(); } catch { }
+                ModernToast.ShowError($"保存录屏文件失败: {ex.Message}");
             }
-            _capturedFrames.Clear();
-            Close();
+        }
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        base.OnClosed(e);
+        if (!_isStopping)
+        {
+            _ = StopAndFinalizeAsync(showToast: false);
         }
     }
 }
