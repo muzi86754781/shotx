@@ -336,7 +336,10 @@ public partial class App : Application
         contextMenu.Items.Add(itemTransSel);
 
         // 15. 截图翻译
-        var itemTransShot = new ToolStripMenuItem("截图翻译", TrayMenuHelper.CreateIcon("translate_screenshot", textColor), (_, _) => Dispatcher.BeginInvoke(() => StartScreenshot(OverlayMode.Translate)));
+        var itemTransShot = new ToolStripMenuItem("截图翻译", TrayMenuHelper.CreateIcon("translate_screenshot", textColor), (_, _) => Dispatcher.BeginInvoke(() => StartScreenshot(OverlayMode.Translate)))
+        {
+            ShortcutKeyDisplayString = GetShortcutDisplay("ScreenshotTranslation")
+        };
         contextMenu.Items.Add(itemTransShot);
 
         // 16. 输入翻译
@@ -369,6 +372,20 @@ public partial class App : Application
             bool visible = DesktopIcons.IsVisible();
             itemDesktop.Text = visible ? "隐藏桌面图标" : "显示桌面图标";
             itemDesktop.Image = TrayMenuHelper.CreateIcon(visible ? "desktop_icons_slash" : "desktop_icons", textColor);
+
+            itemArea.ShortcutKeyDisplayString = GetShortcutDisplay("Area");
+            itemPrev.ShortcutKeyDisplayString = GetShortcutDisplay("PreviousArea");
+            itemFull.ShortcutKeyDisplayString = GetShortcutDisplay("Fullscreen");
+            itemWin.ShortcutKeyDisplayString = GetShortcutDisplay("Window");
+            itemOcr.ShortcutKeyDisplayString = GetShortcutDisplay("OCR");
+            itemPin.ShortcutKeyDisplayString = GetShortcutDisplay("Pin");
+            itemEditClip.ShortcutKeyDisplayString = GetShortcutDisplay("EditClipboard");
+            itemColor.ShortcutKeyDisplayString = GetShortcutDisplay("ColorPicker");
+            itemRec.ShortcutKeyDisplayString = GetShortcutDisplay("ScreenRecord");
+            itemTransSel.ShortcutKeyDisplayString = GetShortcutDisplay("SelectionTranslation");
+            itemTransShot.ShortcutKeyDisplayString = GetShortcutDisplay("ScreenshotTranslation");
+            itemTransWin.ShortcutKeyDisplayString = GetShortcutDisplay("Translation");
+            itemClipHist.ShortcutKeyDisplayString = GetShortcutDisplay("ClipboardHistory");
         };
         contextMenu.Items.Add(itemDesktop);
 
@@ -438,6 +455,7 @@ public partial class App : Application
             RegisterConfiguredHotkey("ScreenRecord", () => Dispatcher.BeginInvoke(StartScreenRecording));
             RegisterConfiguredHotkey("Translation", () => Dispatcher.BeginInvoke(ShowTranslationWindow));
             RegisterConfiguredHotkey("SelectionTranslation", () => Dispatcher.BeginInvoke(TranslateSelection));
+            RegisterConfiguredHotkey("ScreenshotTranslation", () => Dispatcher.BeginInvoke(() => StartScreenshot(OverlayMode.Translate)));
             RegisterConfiguredHotkey("ClipboardHistory", () => Dispatcher.BeginInvoke(ShowClipboardHistoryWindow));
         }
         catch
